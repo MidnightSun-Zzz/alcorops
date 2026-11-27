@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   Layers,
-  OctagonX,
   Play,
   Plus,
   RotateCw,
@@ -326,7 +325,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                         'bg-emerald-400': instanceStatusMeta(inst.status).tone === 'running',
                         'bg-amber-400 dot-pulse': instanceStatusMeta(inst.status).tone === 'pending',
                         'bg-red-400': instanceStatusMeta(inst.status).tone === 'error',
-                        'border-[1.5px] border-[var(--muted)]': instanceStatusMeta(inst.status).tone === 'stopped',
+                        'bg-red-400/75': instanceStatusMeta(inst.status).tone === 'stopped',
                       }"
                     />
                     <button
@@ -387,15 +386,14 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                       :class="{
                         'border-emerald-500/30 bg-emerald-500/12 text-emerald-400': instanceStatusMeta(inst.status).tone === 'running',
                         'border-amber-500/35 bg-amber-500/12 text-amber-300': instanceStatusMeta(inst.status).tone === 'pending',
-                        'border-red-500/35 bg-red-500/12 text-red-400': instanceStatusMeta(inst.status).tone === 'error',
-                        'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]': instanceStatusMeta(inst.status).tone === 'stopped',
+                        'border-red-500/35 bg-red-500/12 text-red-400': instanceStatusMeta(inst.status).tone === 'error' || instanceStatusMeta(inst.status).tone === 'stopped',
                       }"
                     >
                       {{ instanceStatusMeta(inst.status).label }}
                     </span>
 
                     <span
-                      v-if="healthMeta(inst.health).tone !== 'none'"
+                      v-if="!isStoppedStatus(inst.status) && healthMeta(inst.health).tone !== 'none'"
                       class="mono rounded-full border px-2 py-0.5 text-[10.5px]"
                       :class="{
                         'border-emerald-500/25 bg-emerald-500/10 text-emerald-300': healthMeta(inst.health).tone === 'healthy',
@@ -475,16 +473,6 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                       >
                         <Square :size="12" />
                         <span>停止</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="inline-flex h-8 items-center gap-1 rounded-lg border border-red-500/55 bg-red-500/15 px-2.5 text-xs font-semibold text-red-300 transition-colors hover:border-red-400 hover:bg-red-500/25 disabled:opacity-40"
-                        :disabled="!inst.managed"
-                        :title="inst.managed ? '立即发送 SIGKILL 强制终止容器并释放显存' : '老业务 legacy 容器受保护，禁止直接停止'"
-                        @click="handleAction(group.nodeId, group.app, inst, 'stop', true)"
-                      >
-                        <OctagonX :size="12" />
-                        <span>强停</span>
                       </button>
                     </template>
                   </template>

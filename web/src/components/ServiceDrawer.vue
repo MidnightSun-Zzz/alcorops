@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
                       >
                         {{ c.status }}
                       </span>
-                      <span v-if="healthMeta(c.health).tone !== 'none'" class="text-[var(--muted)]">
+                      <span v-if="c.status === 'running' && healthMeta(c.health).tone !== 'none'" class="text-[var(--muted)]">
                         · {{ c.health }}
                       </span>
                       <span v-if="c.uptime && c.uptime !== '-'" class="text-[var(--muted)]">
