@@ -1,0 +1,187 @@
+package protocol
+
+import (
+	"time"
+
+	"github.com/alcorops/alcorops/internal/shared/manifest"
+)
+
+type CardMetrics struct {
+	Index        int      `json:"index"`
+	Name         string   `json:"name,omitempty"`
+	TempC        float64  `json:"temp_c"`
+	PowerW       float64  `json:"power_w"`
+	PowerCapW    float64  `json:"power_cap_w"`
+	VRAMUsedMiB  int      `json:"vram_used_mib"`
+	VRAMTotalMiB int      `json:"vram_total_mib"`
+	VRAMPct      float64  `json:"vram_pct"`
+	UtilPct      float64  `json:"util_pct"`
+	Mode         string   `json:"mode,omitempty"`
+	Owners       []string `json:"owners"`
+}
+
+type HardwareSnapshot struct {
+	Accelerator       string        `json:"accelerator"` // dcu | nvidia | cpu | none
+	Hostname          string        `json:"hostname"`
+	CollectedAt       time.Time     `json:"collected_at"`
+	Cards             []CardMetrics `json:"cards"`
+	TotalVRAMUsedMiB  int           `json:"total_vram_used_mib"`
+	TotalVRAMTotalMiB int           `json:"total_vram_total_mib"`
+}
+
+type ContainerState struct {
+	Name           string `json:"name"`
+	Role           string `json:"role"`
+	ComposeService string `json:"compose_service"`
+	Status         string `json:"status"` // running | exited | not-created | ...
+	Health         string `json:"health"` // healthy | unhealthy | starting | -
+	Uptime         string `json:"uptime"`
+	StartedAt      string `json:"started_at,omitempty"`
+	Image          string `json:"image,omitempty"`
+	Managed        bool   `json:"managed"`
+	ExitCode       int    `json:"exit_code,omitempty"`
+	OOMKilled      bool   `json:"oom_killed,omitempty"`
+	LastHealthLog  string `json:"last_health_log,omitempty"`
+}
+
+type InstanceSummary struct {
+	AppID      string            `json:"app_id"`
+	InstanceID string            `json:"instance_id"`
+	Ref        string            `json:"ref"`
+	Project    string            `json:"project"`
+	Version    string            `json:"version"`
+	Port       string            `json:"port"`
+	Devices    string            `json:"devices"`
+	Status     string            `json:"status"`
+	Health     string            `json:"health"`
+	Uptime     string            `json:"uptime"`
+	Managed    bool              `json:"managed"`
+	Drift      []string          `json:"drift"`
+	Note       string            `json:"note,omitempty"`
+	Containers []ContainerState  `json:"containers"`
+	EnvMasked  map[string]string `json:"env_masked"`
+}
+
+type AppSummary struct {
+	NodeID           string                     `json:"node_id,omitempty"`
+	ID               string                     `json:"id"`
+	Name             string                     `json:"name"`
+	Category         string                     `json:"category"`
+	Runtime          string                     `json:"runtime"`
+	Topology         string                     `json:"topology"`
+	MultiInstance    bool                       `json:"multi_instance"`
+	Accelerator      manifest.AcceleratorSpec   `json:"accelerator"`
+	Network          manifest.NetworkSpec       `json:"network"`
+	ConfigurableEnvs []manifest.ConfigurableEnv `json:"configurable_envs"`
+	API              manifest.APISpec           `json:"api"`
+	Instances        []InstanceSummary          `json:"instances"`
+}
+
+type HeartbeatPayload struct {
+	NodeID       string           `json:"node_id"`
+	AgentVersion string           `json:"agent_version"`
+	Hostname     string           `json:"hostname"`
+	Timestamp    time.Time        `json:"timestamp"`
+	Hardware     HardwareSnapshot `json:"hardware"`
+	Apps         []AppSummary     `json:"apps"`
+}
+
+type CardConflict struct {
+	CardIndex  int      `json:"card_index"`
+	Containers []string `json:"containers"`
+}
+
+type ActionRequest struct {
+	Remove        bool `json:"remove,omitempty"`
+	Snapshot      bool `json:"snapshot,omitempty"`
+	NoWait        bool `json:"no_wait,omitempty"`
+	StopConflicts bool `json:"stop_conflicts,omitempty"`
+}
+
+type ActionResponse struct {
+	OK          bool           `json:"ok"`
+	Message     string         `json:"message"`
+	SnapshotTag string         `json:"snapshot_tag,omitempty"`
+	Conflicts   []CardConflict `json:"conflicts,omitempty"`
+}
+
+type UpdateConfigRequest struct {
+	Updates  map[string]string `json:"updates"`
+	Apply    bool              `json:"apply,omitempty"`
+	Snapshot bool              `json:"snapshot,omitempty"`
+	NoWait   bool              `json:"no_wait,omitempty"`
+	Note     string            `json:"note,omitempty"`
+}
+
+type UpdateConfigResponse struct {
+	OK          bool              `json:"ok"`
+	Applied     bool              `json:"applied"`
+	EnvMasked   map[string]string `json:"env_masked"`
+	SnapshotTag string            `json:"snapshot_tag,omitempty"`
+	Message     string            `json:"message"`
+}
+
+type CreateInstanceRequest struct {
+	InstanceID string            `json:"instance_id"`
+	CloneFrom  string            `json:"clone_from,omitempty"`
+	Updates    map[string]string `json:"updates,omitempty"`
+	Start      bool              `json:"start,omitempty"`
+}
+
+type RevisionInfo struct {
+	Tag         string            `json:"tag"`
+	Version     string            `json:"version"`
+	CreatedAt   time.Time         `json:"created_at"`
+	EnvMasked   map[string]string `json:"env_masked,omitempty"`
+	ComposeYAML string            `json:"compose_yaml,omitempty"`
+}
+
+type RollbackRequest struct {
+	Revision string `json:"revision"`
+	NoWait   bool   `json:"no_wait,omitempty"`
+}
+
+type ModelDirInfo struct {
+	Name       string    `json:"name"`
+	Path       string    `json:"path"`
+	IsDir      bool      `json:"is_dir"`
+	ModifiedAt time.Time `json:"modified_at"`
+}
+
+type DockerImageInfo struct {
+	ID        string    `json:"id"`
+	RepoTags  []string  `json:"repo_tags"`
+	SizeBytes int64     `json:"size_bytes"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type TemplateInfo struct {
+	ID            string         `yaml:"id" json:"id"`
+	Name          string         `yaml:"name" json:"name"`
+	Description   string         `yaml:"description" json:"description"`
+	Category      string         `yaml:"category" json:"category"`
+	Runtime       string         `yaml:"runtime" json:"runtime"`
+	Accelerator   string         `yaml:"accelerator" json:"accelerator"`
+	Topology      string         `yaml:"topology" json:"topology"`
+	MultiInstance bool           `yaml:"multi_instance" json:"multi_instance"`
+	Defaults      map[string]any `yaml:"defaults,omitempty" json:"defaults,omitempty"`
+	ServiceYAML   string         `yaml:"-" json:"service_yaml,omitempty"`
+	ComposeYAML   string         `yaml:"-" json:"compose_yaml,omitempty"`
+	EnvExample    string         `yaml:"-" json:"env_example,omitempty"`
+}
+
+type DeployAppRequest struct {
+	AppID       string            `json:"app_id"`
+	AppName     string            `json:"app_name"`
+	TemplateID  string            `json:"template_id,omitempty"`
+	ServiceYAML string            `json:"service_yaml"`
+	ComposeYAML string            `json:"compose_yaml"`
+	Env         map[string]string `json:"env"`
+	Start       bool              `json:"start,omitempty"`
+	NoWait      bool              `json:"no_wait,omitempty"`
+}
+
+type ValidationResult struct {
+	Valid  bool     `json:"valid"`
+	Errors []string `json:"errors,omitempty"`
+}

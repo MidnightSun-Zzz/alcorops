@@ -1,0 +1,16 @@
+id: sglang-dcu
+name: SGLang (Hygon DCU)
+description: Standard offline SGLang OpenAI-compatible serving template for Hygon DCU nodes. Supports TP2/TP4 and multi-instance scaling (e.g. tp4x1 <-> tp2x2).
+category: llm
+runtime: sglang
+accelerator: dcu
+topology: single
+multi_instance: true
+defaults:
+  port: 30000
+  internal_port: 29500
+  tp_size: 4
+  gpu_mem_util: "0.88"
+  max_model_len: "32768"
+  restart_policy: unless-stopped
+  startup_timeout: 1200

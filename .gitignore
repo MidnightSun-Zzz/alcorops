@@ -1,0 +1,50 @@
+# Local ops transition scripts, internal docs, design prototypes, real node configs, and secrets (NEVER commit)
+ops/
+/ops/
+docs/
+/docs/
+opendesign/
+/opendesign/
+
+# Build outputs and packaged artifacts
+dist/
+/dist/
+*.tar
+*.tar.gz
+*.zip
+
+# SQLite databases and WAL sidecars
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Environment files with secrets (allow .env.example templates)
+.env
+*.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Frontend / Node
+node_modules/
+web/dist/
+web/.vite/
+
+# Go test / coverage outputs
+coverage.out
+*.test
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+
+# OS and IDE files
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*~

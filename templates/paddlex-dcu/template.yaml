@@ -1,0 +1,12 @@
+id: paddlex-dcu
+name: PaddleX / PaddleOCR (Hygon DCU)
+description: Standard offline PaddleX serving template for OCR and document parsing pipelines on Hygon DCU nodes.
+category: ocr
+runtime: paddlex
+accelerator: dcu
+topology: single
+multi_instance: false
+defaults:
+  port: 18024
+  restart_policy: unless-stopped
+  startup_timeout: 360

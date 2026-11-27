@@ -1,0 +1,141 @@
+package hub
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/hashicorp/yamux"
+
+	"github.com/alcorops/alcorops/internal/shared/protocol"
+	"github.com/alcorops/alcorops/internal/shared/tunnel"
+)
+
+type nodeEntry struct {
+	session   *yamux.Session
+	client    *http.Client
+	connected time.Time
+}
+
+type Hub struct {
+	mu          sync.RWMutex
+	conns       map[string]*nodeEntry
+	snapshots   map[string]protocol.HeartbeatPayload
+	subscribers map[chan struct{}]struct{}
+}
+
+func New() *Hub {
+	return &Hub{
+		conns:       make(map[string]*nodeEntry),
+		snapshots:   make(map[string]protocol.HeartbeatPayload),
+		subscribers: make(map[chan struct{}]struct{}),
+	}
+}
+
+// Attach registers a node's yamux session and blocks serving inbound heartbeats
+// from the agent until the tunnel disconnects.
+func (h *Hub) Attach(nodeID string, sess *yamux.Session, onHeartbeat func(protocol.HeartbeatPayload)) error {
+	entry := &nodeEntry{
+		session:   sess,
+		client:    tunnel.NewHTTPClient(sess, 0),
+		connected: time.Now().UTC(),
+	}
+
+	h.mu.Lock()
+	if old, exists := h.conns[nodeID]; exists && old.session != nil {
+		_ = old.session.Close()
+	}
+	h.conns[nodeID] = entry
+	h.mu.Unlock()
+	h.notify()
+
+	defer func() {
+		h.mu.Lock()
+		if cur, ok := h.conns[nodeID]; ok && cur == entry {
+			delete(h.conns, nodeID)
+		}
+		h.mu.Unlock()
+		_ = sess.Close()
+		h.notify()
+	}()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		var hb protocol.HeartbeatPayload
+		if err := json.NewDecoder(r.Body).Decode(&hb); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		hb.NodeID = nodeID
+		h.mu.Lock()
+		h.snapshots[nodeID] = hb
+		h.mu.Unlock()
+		if onHeartbeat != nil {
+			onHeartbeat(hb)
+		}
+		h.notify()
+		w.WriteHeader(http.StatusOK)
+	})
+
+	srv := &http.Server{Handler: mux}
+	return srv.Serve(sess)
+}
+
+func (h *Hub) ClientFor(nodeID string) (*http.Client, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	entry, ok := h.conns[nodeID]
+	if !ok || entry.session == nil || entry.session.IsClosed() {
+		return nil, fmt.Errorf("node %q is offline", nodeID)
+	}
+	return entry.client, nil
+}
+
+func (h *Hub) IsOnline(nodeID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	entry, ok := h.conns[nodeID]
+	return ok && entry.session != nil && !entry.session.IsClosed()
+}
+
+func (h *Hub) Snapshot(nodeID string) (protocol.HeartbeatPayload, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	s, ok := h.snapshots[nodeID]
+	return s, ok
+}
+
+func (h *Hub) AllSnapshots() map[string]protocol.HeartbeatPayload {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[string]protocol.HeartbeatPayload, len(h.snapshots))
+	for k, v := range h.snapshots {
+		out[k] = v
+	}
+	return out
+}
+
+func (h *Hub) Subscribe() (chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	h.mu.Lock()
+	h.subscribers[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		delete(h.subscribers, ch)
+		h.mu.Unlock()
+	}
+}
+
+func (h *Hub) notify() {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for ch := range h.subscribers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}

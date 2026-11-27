@@ -1,0 +1,98 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/alcorops/alcorops/internal/server/api"
+	"github.com/alcorops/alcorops/internal/server/hub"
+	"github.com/alcorops/alcorops/internal/server/service"
+	"github.com/alcorops/alcorops/internal/server/store"
+	"github.com/alcorops/alcorops/internal/shared/version"
+)
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	listenAddr := flag.String("listen", envOr("ALCOROPS_LISTEN_ADDR", ":8080"), "HTTP listen address")
+	dbPath := flag.String("db", envOr("ALCOROPS_DB_PATH", "./data/alcorops.db"), "SQLite database file path")
+	jwtSecret := flag.String("jwt-secret", envOr("ALCOROPS_JWT_SECRET", ""), "JWT HS256 signing secret")
+	adminUser := flag.String("admin-user", envOr("ALCOROPS_ADMIN_USER", "admin"), "Initial admin username")
+	adminPass := flag.String("admin-pass", envOr("ALCOROPS_ADMIN_PASS", ""), "Initial admin password")
+	flag.Parse()
+
+	if *jwtSecret == "" {
+		tok, err := store.GenerateToken()
+		if err != nil {
+			log.Fatalf("generate jwt secret: %v", err)
+		}
+		*jwtSecret = tok
+		log.Println("WARN: ALCOROPS_JWT_SECRET not set; using ephemeral random secret (tokens reset on restart)")
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		log.Fatalf("open sqlite store %s: %v", *dbPath, err)
+	}
+	defer st.Close()
+
+	initPass := *adminPass
+	generatedPass := false
+	if initPass == "" {
+		tok, err := store.GenerateToken()
+		if err != nil {
+			log.Fatalf("generate admin password: %v", err)
+		}
+		initPass = tok[:16]
+		generatedPass = true
+	}
+	created, err := st.EnsureAdminUser(*adminUser, initPass)
+	if err != nil {
+		log.Fatalf("bootstrap admin user: %v", err)
+	}
+	if created {
+		if generatedPass {
+			log.Printf("Bootstrapped initial admin user %q with generated password: %s (please change immediately)", *adminUser, initPass)
+		} else {
+			log.Printf("Bootstrapped initial admin user %q from ALCOROPS_ADMIN_PASS", *adminUser)
+		}
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := api.NewAuthManager(*jwtSecret, 24*time.Hour, st)
+	router := api.NewRouter(svc, auth)
+
+	srv := &http.Server{
+		Addr:              *listenAddr,
+		Handler:           router,
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("alcorops-server %s listening on %s (db=%s)", version.Version, *listenAddr, *dbPath)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("http server error: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("alcorops-server shutting down...")
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutCtx)
+}

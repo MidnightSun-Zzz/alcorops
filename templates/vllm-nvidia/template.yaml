@@ -1,0 +1,16 @@
+id: vllm-nvidia
+name: vLLM (NVIDIA GPU)
+description: Standard offline vLLM OpenAI-compatible serving template for NVIDIA GPU nodes using Container Toolkit. Supports tensor parallelism and multi-instance scaling.
+category: llm
+runtime: vllm
+accelerator: nvidia
+topology: single
+multi_instance: true
+defaults:
+  port: 8000
+  internal_port: 18100
+  tp_size: 2
+  gpu_mem_util: "0.90"
+  max_model_len: "32768"
+  restart_policy: unless-stopped
+  startup_timeout: 900

@@ -1,0 +1,64 @@
+services:
+  app:
+    image: ${SVC_IMAGE}
+    pull_policy: never
+    container_name: ${COMPOSE_PROJECT_NAME}
+    user: root
+    privileged: true
+    restart: "${SVC_RESTART_POLICY:-unless-stopped}"
+    ports:
+      - "${SVC_PORT}:8080"
+    devices:
+      - /dev/kfd
+      - /dev/dri
+      - /dev/mkfd
+    group_add:
+      - video
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp=unconfined
+    environment:
+      HIP_VISIBLE_DEVICES: "${SVC_DEVICES}"
+      PADDLE_PDX_DISABLE_DEV_MODEL_WL: "true"
+      PADDLE_PDX_CACHE_HOME: /data/paddlex-cache
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      MODELSCOPE_OFFLINE: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      - /opt/hyhal:/opt/hyhal:ro
+      - ${SVC_CACHE_ROOT:-/data/ai/cache/{{APP_ID}}}/instance-${SVC_INSTANCE_ID:-1}:/data/paddlex-cache
+    shm_size: 32g
+    entrypoint:
+      - python3
+      - -m
+      - paddlex
+    command:
+      - --serve
+      - --pipeline
+      - "${SVC_PIPELINE:-OCR}"
+      - --device
+      - dcu
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 30
+      start_period: 300s
+    stop_grace_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"
+    labels:
+      alcorops.managed: "true"
+      alcorops.app.id: "{{APP_ID}}"
+      alcorops.instance.id: "${SVC_INSTANCE_ID:-1}"
+      alcorops.service.role: "primary"
+      alcorops.service.category: "ocr"
+      alcorops.service.version: "${SVC_VERSION:-1.0.0}"
+      alcorops.accelerator: "dcu"
+      alcorops.devices: "${SVC_DEVICES}"
+      alcorops.port: "${SVC_PORT}"

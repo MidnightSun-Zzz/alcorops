@@ -1,0 +1,45 @@
+schema_version: 1
+id: {{APP_ID}}
+name: {{APP_NAME}}
+category: llm
+runtime: vllm
+topology: single
+multi_instance: true
+
+accelerator:
+  type: dcu
+  allocation: env
+
+network:
+  mode: host
+  port_env: SVC_PORT
+  health_path: /health
+  health_auth_env: SVC_API_KEY
+
+containers:
+  - suffix: ""
+    compose_service: app
+    role: primary
+
+lifecycle:
+  startup_timeout: 900
+  stop_grace_period: 120
+  pre_start_hook: ""
+
+configurable_envs:
+  - { key: SVC_VERSION,           label: 版本号,       type: string }
+  - { key: SVC_IMAGE,             label: 镜像,         type: image }
+  - { key: SVC_PORT,              label: 服务端口,     type: port }
+  - { key: SVC_INTERNAL_PORT,     label: 内部通信端口, type: port }
+  - { key: SVC_DEVICES,           label: 占用加速卡,   type: devices }
+  - { key: SVC_TP_SIZE,           label: 张量并行度,   type: int }
+  - { key: SVC_MAX_MODEL_LEN,     label: 上下文长度,   type: int }
+  - { key: SVC_GPU_MEM_UTIL,      label: 显存利用率,   type: float }
+  - { key: SVC_RESTART_POLICY,    label: 开机自启,     type: enum, options: ["no", "unless-stopped"] }
+  - { key: SVC_SERVED_MODEL_NAME, label: 对外模型名,   type: string }
+  - { key: SVC_EXTRA_ARGS,        label: 额外启动参数, type: string }
+
+api:
+  protocol: openai-chat
+  served_model_env: SVC_SERVED_MODEL_NAME
+  api_key_env: SVC_API_KEY

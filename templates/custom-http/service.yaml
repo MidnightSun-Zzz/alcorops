@@ -1,0 +1,39 @@
+schema_version: 1
+id: {{APP_ID}}
+name: {{APP_NAME}}
+category: custom
+runtime: custom
+topology: single
+multi_instance: false
+
+accelerator:
+  type: cpu
+  allocation: none
+
+network:
+  mode: bridge
+  port_env: SVC_PORT
+  health_path: /health
+  health_auth_env: ""
+
+containers:
+  - suffix: ""
+    compose_service: app
+    role: primary
+
+lifecycle:
+  startup_timeout: 240
+  stop_grace_period: 60
+  pre_start_hook: ""
+
+configurable_envs:
+  - { key: SVC_VERSION,        label: 版本号,     type: string }
+  - { key: SVC_IMAGE,          label: 镜像,       type: image }
+  - { key: SVC_PORT,           label: 服务端口,   type: port }
+  - { key: SVC_RESTART_POLICY, label: 开机自启,   type: enum, options: ["no", "unless-stopped"] }
+  - { key: SVC_EXTRA_ARGS,     label: 额外参数,   type: string }
+
+api:
+  protocol: custom-http
+  served_model_env: ""
+  api_key_env: SVC_API_KEY

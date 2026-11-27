@@ -1,0 +1,15 @@
+[Unit]
+Description=AlcorOps Model Manager Node Agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/alcorops-agent/agent.env
+ExecStart=/usr/local/bin/alcorops-agent
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

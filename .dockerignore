@@ -1,0 +1,16 @@
+ops/
+dist/
+.git/
+.idea/
+.vscode/
+.DS_Store
+._*
+*.db
+*.db-shm
+*.db-wal
+*.env
+.env
+node_modules/
+web/dist/
+opendesign/
+docs/

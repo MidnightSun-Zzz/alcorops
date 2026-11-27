@@ -1,0 +1,12 @@
+id: custom-http
+name: Custom HTTP Service (CPU / Generic)
+description: Generic offline HTTP model/service template (ASR, TTS, document parser, or custom FastAPI/Flask service) with CPU resource limits and standard AlcorOps labels.
+category: custom
+runtime: custom
+accelerator: cpu
+topology: single
+multi_instance: false
+defaults:
+  port: 18080
+  restart_policy: unless-stopped
+  startup_timeout: 240

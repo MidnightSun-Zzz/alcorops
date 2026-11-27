@@ -1,0 +1,747 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gorilla/websocket"
+
+	serverassets "github.com/alcorops/alcorops/internal/server"
+	"github.com/alcorops/alcorops/internal/server/service"
+	"github.com/alcorops/alcorops/internal/server/store"
+	"github.com/alcorops/alcorops/internal/shared/manifest"
+	"github.com/alcorops/alcorops/internal/shared/protocol"
+	"github.com/alcorops/alcorops/internal/shared/tunnel"
+	"github.com/alcorops/alcorops/internal/shared/version"
+)
+
+type Server struct {
+	Svc  *service.Service
+	Auth *AuthManager
+}
+
+func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
+	s := &Server{Svc: svc, Auth: auth}
+	r := chi.NewRouter()
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recoverer)
+
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":  "ok",
+			"version": version.Version,
+		})
+	})
+
+	// Agent outbound WebSocket + Yamux tunnel endpoint
+	r.Get("/api/v1/agent/connect", s.handleAgentConnect)
+
+	// Public auth & skill download endpoints
+	r.Post("/api/v1/auth/login", s.handleLogin)
+	r.Get("/api/v1/skills/alcorops-model-deploy.zip", s.handleDownloadSkillZip)
+	r.Head("/api/v1/skills/alcorops-model-deploy.zip", s.handleDownloadSkillZip)
+
+	// Authenticated API routes
+	r.Route("/api/v1", func(ar chi.Router) {
+		ar.Use(auth.Middleware)
+
+		ar.Get("/auth/me", s.handleMe)
+		ar.Get("/overview", s.handleOverview)
+		ar.Get("/stream/overview", s.handleOverviewStream)
+		ar.Get("/templates", s.handleListTemplates)
+		ar.Get("/apps", s.handleListApps)
+		ar.Get("/tasks", s.handleListTasks)
+		ar.Get("/tasks/{taskID}", s.handleGetTask)
+		ar.Get("/audit-logs", s.handleListAuditLogs)
+
+		// Nodes (read for all authenticated, write for admin/operator)
+		ar.Get("/nodes", s.handleListNodes)
+		ar.Get("/nodes/{nodeID}/hardware", s.handleNodeHardware)
+		ar.Get("/nodes/{nodeID}/models", s.handleNodeModels)
+		ar.Get("/nodes/{nodeID}/images", s.handleNodeImages)
+		ar.Get("/nodes/{nodeID}/apps/{appID}/instances/{instID}/logs", s.handleInstanceLogs)
+		ar.Get("/nodes/{nodeID}/apps/{appID}/revisions", s.handleListRevisions)
+
+		// Operator + Admin mutating routes
+		ar.Group(func(op chi.Router) {
+			op.Use(RequireRoles("admin", "operator"))
+
+			op.Post("/nodes/{nodeID}/apps", s.handleDeployApp)
+			op.Post("/nodes/{nodeID}/apps/{appID}/instances/{instID}/{action}", s.handleInstanceAction)
+			op.Patch("/nodes/{nodeID}/apps/{appID}/instances/{instID}/config", s.handleUpdateConfig)
+			op.Post("/nodes/{nodeID}/apps/{appID}/instances", s.handleCreateInstance)
+			op.Delete("/nodes/{nodeID}/apps/{appID}/instances/{instID}", s.handleDeleteInstance)
+			op.Post("/nodes/{nodeID}/apps/{appID}/rollback", s.handleRollback)
+		})
+
+		// Admin-only routes
+		ar.Group(func(adm chi.Router) {
+			adm.Use(RequireRoles("admin"))
+
+			adm.Get("/users", s.handleListUsers)
+			adm.Post("/users", s.handleCreateUser)
+			adm.Patch("/users/{userID}", s.handleUpdateUser)
+
+			adm.Post("/nodes", s.handleCreateNode)
+			adm.Patch("/nodes/{nodeID}", s.handleUpdateNode)
+			adm.Delete("/nodes/{nodeID}", s.handleDeleteNode)
+		})
+	})
+
+	// Embedded web assets fallback
+	fileServer := http.FileServer(http.FS(serverassets.WebFS()))
+	r.Handle("/*", fileServer)
+
+	return r
+}
+
+var wsUpgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool { return true },
+}
+
+func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.Header.Get("X-Node-ID"))
+	authz := strings.TrimSpace(r.Header.Get("Authorization"))
+	token := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+	if nodeID == "" || !strings.HasPrefix(authz, "Bearer ") || token == "" {
+		writeErr(w, http.StatusUnauthorized, "missing X-Node-ID or Bearer token")
+		return
+	}
+	if _, ok := s.Svc.Store.VerifyNodeToken(nodeID, token); !ok {
+		writeErr(w, http.StatusUnauthorized, "invalid node credentials")
+		return
+	}
+
+	wsConn, err := wsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("agent ws upgrade failed for %s: %v", nodeID, err)
+		return
+	}
+	sess, err := tunnel.NewClientSession(wsConn)
+	if err != nil {
+		_ = wsConn.Close()
+		log.Printf("agent yamux session failed for %s: %v", nodeID, err)
+		return
+	}
+
+	log.Printf("agent connected: node=%s remote=%s", nodeID, r.RemoteAddr)
+	_ = s.Svc.Store.SetNodeStatus(nodeID, "online")
+
+	err = s.Svc.Hub.Attach(nodeID, sess, func(hb protocol.HeartbeatPayload) {
+		vramPerCard := 0
+		if len(hb.Hardware.Cards) > 0 {
+			vramPerCard = hb.Hardware.Cards[0].VRAMTotalMiB
+		}
+		_ = s.Svc.Store.UpdateNodeHeartbeat(
+			nodeID,
+			hb.Hardware.Accelerator,
+			len(hb.Hardware.Cards),
+			vramPerCard,
+			hb.AgentVersion,
+		)
+	})
+	log.Printf("agent disconnected: node=%s err=%v", nodeID, err)
+	if !s.Svc.Hub.IsOnline(nodeID) {
+		if n, gerr := s.Svc.Store.GetNode(nodeID); gerr == nil && n.Status != "maintenance" {
+			_ = s.Svc.Store.SetNodeStatus(nodeID, "offline")
+		}
+	}
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json payload")
+		return
+	}
+	u, err := s.Svc.Store.GetUserByUsername(strings.TrimSpace(req.Username))
+	if err != nil || u.Disabled || !store.VerifyPassword(u.PasswordHash, req.Password) {
+		writeErr(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+	tok, exp, err := s.Auth.IssueToken(u)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to sign token")
+		return
+	}
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   u.ID,
+		OperatorName: u.Username,
+		Action:       "auth.login",
+		TargetType:   "user",
+		TargetID:     u.ID,
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":      tok,
+		"expires_at": exp.UTC(),
+		"user":       u,
+	})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, UserFromContext(r.Context()))
+}
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.Svc.Store.ListUsers()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" || len(req.Password) < 6 {
+		writeErr(w, http.StatusBadRequest, "username required and password must be >= 6 chars")
+		return
+	}
+	if req.Role == "" {
+		req.Role = "viewer"
+	}
+	u, err := s.Svc.Store.CreateUser(req.Username, req.Password, req.Role)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "user.create",
+		TargetType:   "user",
+		TargetID:     u.ID,
+		DetailJSON:   fmt.Sprintf(`{"username":%q,"role":%q}`, u.Username, u.Role),
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "userID")
+	var req struct {
+		Role     *string `json:"role"`
+		Disabled *bool   `json:"disabled"`
+		Password *string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	u, err := s.Svc.Store.UpdateUser(userID, req.Role, req.Disabled, req.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "user.update",
+		TargetType:   "user",
+		TargetID:     u.ID,
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	ov, err := s.Svc.BuildOverview()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ov)
+}
+
+func (s *Server) handleOverviewStream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	send := func() error {
+		ov, err := s.Svc.BuildOverview()
+		if err != nil {
+			return err
+		}
+		b, err := json.Marshal(ov)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "event: overview\ndata: %s\n\n", b)
+		if err == nil {
+			flusher.Flush()
+		}
+		return err
+	}
+
+	if err := send(); err != nil {
+		return
+	}
+	subCh, unsub := s.Svc.Hub.Subscribe()
+	defer unsub()
+
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-subCh:
+			if err := send(); err != nil {
+				return
+			}
+		case <-ticker.C:
+			if err := send(); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	ov, err := s.Svc.BuildOverview()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ov.Nodes)
+}
+
+func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
+		SSHHost     string `json:"ssh_host"`
+		SSHPort     int    `json:"ssh_port"`
+		SSHUser     string `json:"ssh_user"`
+		AppsRoot    string `json:"apps_root"`
+		BenchRoot   string `json:"bench_root"`
+		ModelsRoot  string `json:"models_root"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	req.ID = strings.TrimSpace(req.ID)
+	if err := manifest.ValidateAppID(req.ID); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid node id: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.SSHHost) == "" {
+		req.SSHHost = req.ID
+	}
+	node, rawToken, err := s.Svc.Store.CreateNode(store.Node{
+		ID:          req.ID,
+		DisplayName: req.DisplayName,
+		SSHHost:     req.SSHHost,
+		SSHPort:     req.SSHPort,
+		SSHUser:     req.SSHUser,
+		AppsRoot:    req.AppsRoot,
+		BenchRoot:   req.BenchRoot,
+		ModelsRoot:  req.ModelsRoot,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "node.add",
+		TargetType:   "node",
+		TargetID:     node.ID,
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"node":        node,
+		"agent_token": rawToken,
+	})
+}
+
+func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	var req struct {
+		DisplayName *string `json:"display_name"`
+		SSHHost     *string `json:"ssh_host"`
+		SSHUser     *string `json:"ssh_user"`
+		SSHPort     *int    `json:"ssh_port"`
+		Status      *string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	node, err := s.Svc.Store.UpdateNodeMeta(nodeID, req.DisplayName, req.SSHHost, req.SSHUser, req.Status, req.SSHPort)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	if s.Svc.Hub.IsOnline(nodeID) {
+		writeErr(w, http.StatusConflict, "disconnect agent before deleting node")
+		return
+	}
+	if err := s.Svc.Store.DeleteNode(nodeID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "node.delete",
+		TargetType:   "node",
+		TargetID:     nodeID,
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleNodeHardware(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	var snap protocol.HardwareSnapshot
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodGet, "/agent/v1/hardware", nil, &snap); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleNodeModels(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	var list []protocol.ModelDirInfo
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodGet, "/agent/v1/models", nil, &list); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleNodeImages(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	var list []protocol.DockerImageInfo
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodGet, "/agent/v1/images", nil, &list); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	// Optional live refresh directly from agent if ?live=true and node specified
+	if q.Get("live") == "true" && q.Get("node") != "" {
+		var list []protocol.AppSummary
+		if err := s.Svc.ProxyJSON(r.Context(), q.Get("node"), http.MethodGet, "/agent/v1/apps", nil, &list); err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		for i := range list {
+			list[i].NodeID = q.Get("node")
+		}
+		writeJSON(w, http.StatusOK, list)
+		return
+	}
+	apps, err := s.Svc.ListApps(q.Get("node"), q.Get("status"), q.Get("category"), q.Get("q"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, apps)
+}
+
+func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	var req protocol.DeployAppRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var resp protocol.ActionResponse
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodPost, "/agent/v1/apps", req, &resp); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "app.deploy",
+		TargetType:   "app",
+		TargetID:     nodeID + "/" + req.AppID,
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleInstanceAction(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	instID := chi.URLParam(r, "instID")
+	action := chi.URLParam(r, "action")
+	switch action {
+	case "start", "stop", "restart", "recreate":
+	default:
+		writeErr(w, http.StatusNotFound, "unknown action")
+		return
+	}
+	var req protocol.ActionRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	syncExec := r.URL.Query().Get("sync") == "true"
+
+	task, err := s.Svc.RunInstanceAction(r.Context(), nodeID, appID, instID, action, req, UserFromContext(r.Context()), clientIP(r), syncExec)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "task": task})
+		return
+	}
+	status := http.StatusAccepted
+	if syncExec {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, task)
+}
+
+func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	instID := chi.URLParam(r, "instID")
+	var req protocol.UpdateConfigRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var resp protocol.UpdateConfigResponse
+	agentPath := fmt.Sprintf("/agent/v1/apps/%s/instances/%s/config", url.PathEscape(appID), url.PathEscape(instID))
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodPatch, agentPath, req, &resp); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	op := UserFromContext(r.Context())
+	maskedDetail, _ := json.Marshal(manifest.MaskEnv(req.Updates))
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "app.config.update",
+		TargetType:   "instance",
+		TargetID:     fmt.Sprintf("%s/%s#%s", nodeID, appID, instID),
+		DetailJSON:   string(maskedDetail),
+		IPAddr:       clientIP(r),
+	})
+	if resp.SnapshotTag != "" {
+		envJSON, _ := json.Marshal(resp.EnvMasked)
+		_ = s.Svc.Store.CreateRevision(store.ConfigRevision{
+			NodeID:      nodeID,
+			AppID:       appID,
+			RevisionTag: resp.SnapshotTag,
+			Version:     resp.EnvMasked["SVC_VERSION"],
+			EnvMasked:   string(envJSON),
+			ComposeYAML: "",
+			OperatorID:  op.ID,
+			Note:        req.Note,
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	var req protocol.CreateInstanceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var resp protocol.InstanceSummary
+	agentPath := fmt.Sprintf("/agent/v1/apps/%s/instances", url.PathEscape(appID))
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodPost, agentPath, req, &resp); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "app.instance.create",
+		TargetType:   "instance",
+		TargetID:     fmt.Sprintf("%s/%s#%s", nodeID, appID, resp.InstanceID),
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	instID := chi.URLParam(r, "instID")
+	agentPath := fmt.Sprintf("/agent/v1/apps/%s/instances/%s", url.PathEscape(appID), url.PathEscape(instID))
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodDelete, agentPath, nil, nil); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "app.instance.delete",
+		TargetType:   "instance",
+		TargetID:     fmt.Sprintf("%s/%s#%s", nodeID, appID, instID),
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleInstanceLogs(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	instID := chi.URLParam(r, "instID")
+	tail := r.URL.Query().Get("tail")
+	follow := r.URL.Query().Get("follow") != "false"
+	if err := s.Svc.StreamInstanceLogs(r.Context(), nodeID, appID, instID, tail, follow, w); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+	}
+}
+
+func (s *Server) handleListRevisions(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	var list []protocol.RevisionInfo
+	agentPath := fmt.Sprintf("/agent/v1/apps/%s/revisions", url.PathEscape(appID))
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodGet, agentPath, nil, &list); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	var req protocol.RollbackRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var resp protocol.ActionResponse
+	agentPath := fmt.Sprintf("/agent/v1/apps/%s/rollback", url.PathEscape(appID))
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodPost, agentPath, req, &resp); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "app.rollback",
+		TargetType:   "app",
+		TargetID:     fmt.Sprintf("%s/%s", nodeID, appID),
+		DetailJSON:   fmt.Sprintf(`{"revision":%q}`, req.Revision),
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Svc.ListTemplates()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleDownloadSkillZip(w http.ResponseWriter, r *http.Request) {
+	data, err := serverassets.BuildSkillZip()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="alcorops-model-deploy.zip"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	tasks, err := s.Svc.Store.ListTasks(r.URL.Query().Get("node"), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, tasks)
+}
+
+func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	task, err := s.Svc.Store.GetTask(chi.URLParam(r, "taskID"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "task not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	logs, err := s.Svc.Store.ListAuditLogs(limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, logs)
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

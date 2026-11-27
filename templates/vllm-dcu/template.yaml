@@ -1,0 +1,16 @@
+id: vllm-dcu
+name: vLLM (Hygon DCU)
+description: Standard offline vLLM OpenAI-compatible serving template for Hygon DCU (ROCm/DTK) nodes. Supports single/multi-card tensor parallelism and multi-instance deployment.
+category: llm
+runtime: vllm
+accelerator: dcu
+topology: single
+multi_instance: true
+defaults:
+  port: 8000
+  internal_port: 18100
+  tp_size: 2
+  gpu_mem_util: "0.90"
+  max_model_len: "32768"
+  restart_policy: unless-stopped
+  startup_timeout: 900

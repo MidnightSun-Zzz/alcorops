@@ -1,0 +1,75 @@
+services:
+  app:
+    image: ${SVC_IMAGE}
+    pull_policy: never
+    container_name: ${COMPOSE_PROJECT_NAME}
+    restart: "${SVC_RESTART_POLICY:-unless-stopped}"
+    network_mode: host
+    ipc: host
+    privileged: true
+    user: root
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+      - /dev/mkfd:/dev/mkfd
+    group_add:
+      - video
+    cap_add:
+      - IPC_LOCK
+      - SYS_PTRACE
+    security_opt:
+      - seccomp=unconfined
+    working_dir: /workspace
+    environment:
+      HIP_VISIBLE_DEVICES: "${SVC_DEVICES}"
+      CARDS: "${SVC_DEVICES}"
+      HOST: "0.0.0.0"
+      PORT: "${SVC_PORT}"
+      DIST_INIT_PORT: "${SVC_INTERNAL_PORT:-29500}"
+      MODEL_PATH: "/models/current"
+      SGLANG_API_KEY: "${SVC_API_KEY}"
+      SERVED_MODEL_NAME: "${SVC_SERVED_MODEL_NAME}"
+      SVC_TP_SIZE: "${SVC_TP_SIZE:-4}"
+      SVC_MAX_MODEL_LEN: "${SVC_MAX_MODEL_LEN:-32768}"
+      SVC_GPU_MEM_UTIL: "${SVC_GPU_MEM_UTIL:-0.88}"
+      SVC_EXTRA_ARGS: "${SVC_EXTRA_ARGS:-}"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      MODELSCOPE_OFFLINE: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      - /opt/hyhal:/opt/hyhal:ro
+      - ${SVC_MODEL_HOST_DIR}:/models/current:ro
+      - ${SVC_CACHE_ROOT:-/data/ai/cache/{{APP_ID}}}/instance-${SVC_INSTANCE_ID:-1}:/root/.cache/sglang
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"
+    stop_grace_period: 2m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $${SGLANG_API_KEY}\" http://127.0.0.1:$${PORT}/health >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 1200s
+    entrypoint: ["/bin/bash", "-lc"]
+    command:
+      - |
+        ARGS=(--model-path "$${MODEL_PATH}" --host "$${HOST}" --port "$${PORT}")
+        ARGS+=(--served-model-name "$${SERVED_MODEL_NAME}" --tp "$${SVC_TP_SIZE}")
+        ARGS+=(--mem-fraction-static "$${SVC_GPU_MEM_UTIL}" --trust-remote-code --enable-metrics)
+        [ -n "$${SVC_MAX_MODEL_LEN}" ] && ARGS+=(--context-length "$${SVC_MAX_MODEL_LEN}")
+        [ -n "$${SGLANG_API_KEY}" ] && ARGS+=(--api-key "$${SGLANG_API_KEY}")
+        [ -n "$${SVC_EXTRA_ARGS}" ] && ARGS+=($${SVC_EXTRA_ARGS})
+        exec python3 -m sglang.launch_server "$${ARGS[@]}"
+    labels:
+      alcorops.managed: "true"
+      alcorops.app.id: "{{APP_ID}}"
+      alcorops.instance.id: "${SVC_INSTANCE_ID:-1}"
+      alcorops.service.role: "primary"
+      alcorops.service.category: "llm"
+      alcorops.service.version: "${SVC_VERSION:-1.0.0}"
+      alcorops.accelerator: "dcu"
+      alcorops.devices: "${SVC_DEVICES}"
+      alcorops.port: "${SVC_PORT}"

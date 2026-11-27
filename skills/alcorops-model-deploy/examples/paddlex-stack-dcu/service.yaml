@@ -1,0 +1,43 @@
+schema_version: 1
+id: paddlex-vl-example
+name: PaddleOCR-VL Stack Example
+category: ocr
+runtime: paddlex
+topology: stack
+multi_instance: false
+
+accelerator:
+  type: dcu
+  allocation: env
+
+network:
+  mode: bridge
+  port_env: SVC_PORT
+  health_path: /health
+  health_auth_env: ""
+
+containers:
+  - suffix: -api
+    compose_service: api
+    role: primary
+  - suffix: -vlm-server
+    compose_service: vlm-server
+    role: sidecar
+
+lifecycle:
+  startup_timeout: 420
+  stop_grace_period: 120
+  pre_start_hook: ""
+
+configurable_envs:
+  - { key: SVC_VERSION,        label: 版本号,     type: string }
+  - { key: SVC_API_IMAGE,      label: API 镜像,   type: image }
+  - { key: SVC_BACKEND_IMAGE,  label: VLM 镜像,   type: image }
+  - { key: SVC_PORT,           label: 服务端口,   type: port }
+  - { key: SVC_DEVICES,        label: 占用加速卡, type: devices }
+  - { key: SVC_RESTART_POLICY, label: 开机自启,   type: enum, options: ["no", "unless-stopped"] }
+
+api:
+  protocol: custom-http
+  served_model_env: ""
+  api_key_env: ""
