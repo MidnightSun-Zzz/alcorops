@@ -1,0 +1,34 @@
+import '@fontsource/ibm-plex-mono/400.css'
+import '@fontsource/ibm-plex-mono/500.css'
+import '@fontsource/ibm-plex-mono/600.css'
+import './styles/main.css'
+
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import App from './App.vue'
+import router from './router'
+import { setUnauthorizedHandler } from './api/client'
+import { useAuthStore } from './stores/auth'
+import { useClusterStore } from './stores/cluster'
+
+const app = createApp(App)
+const pinia = createPinia()
+
+app.use(pinia)
+app.use(router)
+
+setUnauthorizedHandler(() => {
+  const auth = useAuthStore(pinia)
+  const cluster = useClusterStore(pinia)
+  cluster.stopStream()
+  auth.clearSession()
+  if (router.currentRoute.value.name !== 'login') {
+    const redirect = router.currentRoute.value.fullPath
+    void router.push({
+      path: '/login',
+      query: redirect && redirect !== '/' ? { redirect } : undefined,
+    })
+  }
+})
+
+app.mount('#app')

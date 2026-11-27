@@ -6,11 +6,11 @@ LDFLAGS     := -s -w -X github.com/alcorops/alcorops/internal/shared/version.Ver
 DIST_DIR    := dist
 SKILL_NAME  := alcorops-model-deploy
 SKILL_ZIP   := $(DIST_DIR)/$(SKILL_NAME).zip
-DOCKER_TAG  ?= alcorops:dev
+DOCKER_TAG  ?= alcorops:latest
 
-.PHONY: all vet test build-agent build-server build-linux package-skill docker-build docker-save clean
+.PHONY: all vet test web-install web-typecheck web-build web-dev build-agent build-server build-linux package-skill docker-build docker-build-amd64 docker-save docker-save-amd64 clean
 
-all: vet test build-linux package-skill
+all: vet test web-typecheck build-linux package-skill
 
 vet:
 	go vet ./...
@@ -18,13 +18,25 @@ vet:
 test:
 	go test -race -v ./internal/...
 
+web-install:
+	pnpm --dir web install --frozen-lockfile
+
+web-typecheck:
+	pnpm --dir web typecheck
+
+web-build:
+	pnpm --dir web build
+
+web-dev:
+	pnpm --dir web dev
+
 build-agent:
 	@mkdir -p $(DIST_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent ./cmd/agent
 
-build-server:
+build-server: web-build
 	@mkdir -p $(DIST_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-server ./cmd/server
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedweb -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-server ./cmd/server
 
 build-linux: build-agent build-server
 
@@ -42,12 +54,20 @@ package-skill:
 	@echo "Packaged standalone skill: $(SKILL_ZIP)"
 
 docker-build:
-	docker build -f deploy/server/Dockerfile -t $(DOCKER_TAG) .
+	docker build --build-arg APP_VERSION=$(APP_VERSION) --build-arg BUILD_TIME=$(BUILD_TIME) -f deploy/server/Dockerfile -t $(DOCKER_TAG) .
+
+docker-build-amd64:
+	docker build --platform linux/amd64 --build-arg APP_VERSION=$(APP_VERSION) --build-arg BUILD_TIME=$(BUILD_TIME) -f deploy/server/Dockerfile -t $(DOCKER_TAG) .
 
 docker-save: docker-build
 	@mkdir -p $(DIST_DIR)
 	docker save $(DOCKER_TAG) | gzip > $(DIST_DIR)/alcorops-server-image.tar.gz
 	@echo "Saved offline image: $(DIST_DIR)/alcorops-server-image.tar.gz"
 
+docker-save-amd64: docker-build-amd64
+	@mkdir -p $(DIST_DIR)
+	docker save $(DOCKER_TAG) | gzip > $(DIST_DIR)/alcorops-server-image.tar.gz
+	@echo "Saved offline linux/amd64 image: $(DIST_DIR)/alcorops-server-image.tar.gz"
+
 clean:
-	rm -rf $(DIST_DIR)
+	rm -rf $(DIST_DIR) web/dist

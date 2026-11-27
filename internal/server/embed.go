@@ -11,6 +11,9 @@ import (
 var webPlaceholderFS embed.FS
 
 func WebFS() fs.FS {
+	if dist := alcorops.WebDistFS(); dist != nil {
+		return dist
+	}
 	sub, err := fs.Sub(webPlaceholderFS, "assets/web")
 	if err != nil {
 		return webPlaceholderFS

@@ -1,0 +1,198 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg: #09090B;
+  --bg-elev: #0D0D10;
+  --surface: #121216;
+  --surface-2: #17171C;
+  --surface-3: #1F1F26;
+  --border: #26262E;
+  --border-soft: #1D1D24;
+  --border-strong: #3A3A45;
+  --fg: #FAFAFA;
+  --fg-2: #C7C7D1;
+  --muted: #8E8E9C;
+  --accent: #0C5CAB;
+  --accent-fill: #1565BF;
+  --accent-ink: #A8C8EC;
+  --meter: #4A9BEF;
+  --success: #10B981;
+  --warn: #F59E0B;
+  --danger: #EF4444;
+  --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --focus-ring: 0 0 0 3px rgba(21, 101, 191, 0.52);
+}
+
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, kbd, samp, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: rgba(21, 101, 191, 0.45);
+    color: #fff;
+  }
+
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Smooth industrial meter bar */
+.alcor-bar {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+}
+
+.alcor-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 320ms var(--ease-standard), background-color 220ms var(--ease-standard);
+}
+
+/* Subtle pulsing status indicator */
+@keyframes alcor-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+}
+
+.dot-pulse {
+  animation: alcor-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes alcor-ping-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+.dot-live-ring {
+  animation: alcor-ping-ring 2.4s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+/* Drawer & Modal Transitions */
+.drawer-scrim-enter-active,
+.drawer-scrim-leave-active {
+  transition: opacity 220ms var(--ease-standard);
+}
+.drawer-scrim-enter-from,
+.drawer-scrim-leave-to {
+  opacity: 0;
+}
+
+.drawer-slide-enter-active,
+.drawer-slide-leave-active {
+  transition: transform 240ms var(--ease-standard);
+}
+.drawer-slide-enter-from,
+.drawer-slide-leave-to {
+  transform: translateX(100%);
+}
+
+.modal-fade-enter-active,
+.modal-fade-leave-active {
+  transition: opacity 180ms var(--ease-standard);
+}
+.modal-fade-enter-active .modal-panel,
+.modal-fade-leave-active .modal-panel {
+  transition: transform 200ms var(--ease-standard), opacity 180ms var(--ease-standard);
+}
+.modal-fade-enter-from,
+.modal-fade-leave-to {
+  opacity: 0;
+}
+.modal-fade-enter-from .modal-panel,
+.modal-fade-leave-to .modal-panel {
+  transform: translateY(8px) scale(0.985);
+  opacity: 0;
+}
+
+/* Collapse / Expand transition */
+.collapse-enter-active,
+.collapse-leave-active {
+  transition: opacity 180ms var(--ease-standard), transform 180ms var(--ease-standard);
+  transform-origin: top center;
+}
+.collapse-enter-from,
+.collapse-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* Toast transition */
+.toast-list-enter-active,
+.toast-list-leave-active {
+  transition: all 200ms var(--ease-standard);
+}
+.toast-list-enter-from,
+.toast-list-leave-to {
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+}
+
+/* Dark custom scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2A2A34;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3A3A48;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

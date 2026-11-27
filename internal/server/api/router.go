@@ -3,10 +3,12 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -97,11 +99,43 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 		})
 	})
 
-	// Embedded web assets fallback
-	fileServer := http.FileServer(http.FS(serverassets.WebFS()))
-	r.Handle("/*", fileServer)
+	// Embedded web assets with SPA history fallback
+	spa := spaHandler(serverassets.WebFS())
+	r.Handle("/*", spa)
+	r.NotFound(spa.ServeHTTP)
 
 	return r
+}
+
+func spaHandler(fsys fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(fsys))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		cleaned := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if cleaned != "" {
+			if info, err := fs.Stat(fsys, cleaned); err == nil && !info.IsDir() {
+				if strings.HasPrefix(cleaned, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else if cleaned == "index.html" {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		indexBytes, err := fs.ReadFile(fsys, "index.html")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(indexBytes)
+	})
 }
 
 var wsUpgrader = websocket.Upgrader{

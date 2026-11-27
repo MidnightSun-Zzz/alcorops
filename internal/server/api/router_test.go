@@ -166,3 +166,86 @@ func TestEndToEndAuthTunnelTemplatesAndSkillZip(t *testing.T) {
 		t.Fatalf("skill zip missing expected files (SKILL.md=%v template=%v)", foundSkillMD, foundTemplate)
 	}
 }
+
+func TestSPAFallbackAndAPI404(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "spa.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	// SPA routes return 200 HTML
+	for _, p := range []string{"/", "/login", "/admin/users"} {
+		resp, err := http.Get(ts.URL + p)
+		if err != nil {
+			t.Fatalf("GET %s: %v", p, err)
+		}
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d, want 200", p, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("GET %s content-type=%q, want text/html", p, ct)
+		}
+		if !strings.Contains(strings.ToLower(buf.String()), "<html") {
+			t.Fatalf("GET %s body does not look like HTML", p)
+		}
+	}
+
+	// Unmatched /api/* returns 404 JSON
+	resp, err := http.Get(ts.URL + "/api/nonexistent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errDoc map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&errDoc)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound || errDoc["error"] != "not found" {
+		t.Fatalf("GET /api/nonexistent status=%d body=%v", resp.StatusCode, errDoc)
+	}
+
+	// Authenticated unmatched /api/v1/* returns 404 JSON
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/nonexistent", nil)
+	req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+	v1Resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v1Err map[string]string
+	_ = json.NewDecoder(v1Resp.Body).Decode(&v1Err)
+	_ = v1Resp.Body.Close()
+	if v1Resp.StatusCode != http.StatusNotFound || v1Err["error"] != "not found" {
+		t.Fatalf("GET /api/v1/nonexistent status=%d body=%v", v1Resp.StatusCode, v1Err)
+	}
+
+	// /healthz returns 200 JSON
+	hzResp, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = hzResp.Body.Close()
+	if hzResp.StatusCode != http.StatusOK || !strings.Contains(hzResp.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("GET /healthz status=%d ct=%q", hzResp.StatusCode, hzResp.Header.Get("Content-Type"))
+	}
+}

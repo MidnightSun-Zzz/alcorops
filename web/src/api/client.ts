@@ -1,0 +1,387 @@
+import type {
+  ActionRequest,
+  ActionResponse,
+  AppSummary,
+  AuditLog,
+  ClusterOverview,
+  CreateInstanceRequest,
+  DockerImageInfo,
+  InstanceActionType,
+  InstanceSummary,
+  LogEvent,
+  LoginResponse,
+  Node,
+  NodeOverview,
+  RevisionInfo,
+  RollbackRequest,
+  Task,
+  UpdateConfigRequest,
+  UpdateConfigResponse,
+  User,
+  UserRole,
+} from './types'
+
+const TOKEN_STORAGE_KEY = 'alcorops_jwt_token'
+
+export class ApiError extends Error {
+  status: number
+  payload?: unknown
+
+  constructor(message: string, status: number, payload?: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.payload = payload
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(fn: () => void) {
+  unauthorizedHandler = fn
+}
+
+export function getStoredToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setStoredToken(token: string) {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
+    headers.set('Content-Type', 'application/json')
+  }
+  const token = getStoredToken()
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+
+  const resp = await fetch(path, { ...init, headers })
+  const text = await resp.text()
+  let parsed: unknown = null
+  if (text) {
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = text
+    }
+  }
+
+  if (resp.status === 401 && path !== '/api/v1/auth/login') {
+    if (unauthorizedHandler) {
+      unauthorizedHandler()
+    }
+  }
+
+  if (!resp.ok) {
+    const errMsg =
+      parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : `请求失败 (${resp.status})`
+    throw new ApiError(errMsg, resp.status, parsed)
+  }
+
+  return parsed as T
+}
+
+// --- Auth ---
+export function login(username: string, password: string) {
+  return apiFetch<LoginResponse>('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export function getMe() {
+  return apiFetch<User>('/api/v1/auth/me')
+}
+
+// --- Overview & Apps ---
+export function getOverview() {
+  return apiFetch<ClusterOverview>('/api/v1/overview')
+}
+
+export function listApps(params: { node?: string; status?: string; category?: string; q?: string; live?: boolean } = {}) {
+  const qs = new URLSearchParams()
+  if (params.node) qs.set('node', params.node)
+  if (params.status) qs.set('status', params.status)
+  if (params.category) qs.set('category', params.category)
+  if (params.q) qs.set('q', params.q)
+  if (params.live) qs.set('live', 'true')
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return apiFetch<AppSummary[]>(`/api/v1/apps${suffix}`)
+}
+
+export function listNodeImages(nodeId: string) {
+  return apiFetch<DockerImageInfo[]>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/images`)
+}
+
+// --- Instance Actions & Config ---
+export function runInstanceAction(
+  nodeId: string,
+  appId: string,
+  instId: string,
+  action: InstanceActionType,
+  body: ActionRequest = {},
+  sync = false,
+) {
+  const qs = sync ? '?sync=true' : ''
+  return apiFetch<Task>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/${action}${qs}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function updateInstanceConfig(
+  nodeId: string,
+  appId: string,
+  instId: string,
+  body: UpdateConfigRequest,
+) {
+  return apiFetch<UpdateConfigResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/config`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function createInstance(nodeId: string, appId: string, body: CreateInstanceRequest) {
+  return apiFetch<InstanceSummary>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function deleteInstance(nodeId: string, appId: string, instId: string) {
+  return apiFetch<{ ok: boolean }>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+}
+
+export function listRevisions(nodeId: string, appId: string) {
+  return apiFetch<RevisionInfo[]>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/revisions`,
+  )
+}
+
+export function rollbackApp(nodeId: string, appId: string, body: RollbackRequest) {
+  return apiFetch<ActionResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/rollback`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+// --- Tasks & Audit Logs ---
+export function listTasks(node?: string, limit = 100) {
+  const qs = new URLSearchParams()
+  if (node) qs.set('node', node)
+  if (limit) qs.set('limit', String(limit))
+  return apiFetch<Task[]>(`/api/v1/tasks?${qs.toString()}`)
+}
+
+export function getTask(taskId: string) {
+  return apiFetch<Task>(`/api/v1/tasks/${encodeURIComponent(taskId)}`)
+}
+
+export function listAuditLogs(limit = 200) {
+  return apiFetch<AuditLog[]>(`/api/v1/audit-logs?limit=${limit}`)
+}
+
+// --- Admin: Users & Nodes ---
+export function listUsers() {
+  return apiFetch<User[]>('/api/v1/users')
+}
+
+export function createUser(body: { username: string; password: string; role: UserRole }) {
+  return apiFetch<User>('/api/v1/users', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateUser(
+  userId: string,
+  body: { role?: UserRole; disabled?: boolean; password?: string },
+) {
+  return apiFetch<User>(`/api/v1/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+export function listNodes() {
+  return apiFetch<NodeOverview[]>('/api/v1/nodes')
+}
+
+export function createNode(body: {
+  id: string
+  display_name?: string
+  ssh_host: string
+  ssh_port?: number
+  ssh_user?: string
+  apps_root?: string
+  bench_root?: string
+  models_root?: string
+}) {
+  return apiFetch<{ node: Node; agent_token: string }>('/api/v1/nodes', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateNode(
+  nodeId: string,
+  body: {
+    display_name?: string
+    ssh_host?: string
+    ssh_port?: number
+    ssh_user?: string
+    status?: string
+  },
+) {
+  return apiFetch<Node>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteNode(nodeId: string) {
+  return apiFetch<{ ok: boolean }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
+    method: 'DELETE',
+  })
+}
+
+// --- SSE Streams ---
+export interface StreamSubscription {
+  close: () => void
+}
+
+export function subscribeOverview(
+  token: string,
+  handlers: {
+    onOverview: (ov: ClusterOverview) => void
+    onOpen?: () => void
+    onError?: () => void
+  },
+): StreamSubscription {
+  let closed = false
+  let es: EventSource | null = null
+  let retryTimer: number | null = null
+  let attempt = 0
+
+  const connect = () => {
+    if (closed) return
+    const url = `/api/v1/stream/overview?token=${encodeURIComponent(token)}`
+    es = new EventSource(url)
+    es.onopen = () => {
+      attempt = 0
+      handlers.onOpen?.()
+    }
+    es.addEventListener('overview', (evt) => {
+      if (closed) return
+      try {
+        const data = JSON.parse((evt as MessageEvent).data) as ClusterOverview
+        handlers.onOverview(data)
+      } catch {
+        // ignore malformed heartbeat frame
+      }
+    })
+    es.onerror = () => {
+      if (closed) return
+      handlers.onError?.()
+      if (es) {
+        es.close()
+        es = null
+      }
+      const delay = Math.min(12000, 1000 * Math.pow(1.5, attempt))
+      attempt += 1
+      retryTimer = window.setTimeout(connect, delay)
+    }
+  }
+
+  connect()
+
+  return {
+    close() {
+      closed = true
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      if (es) {
+        es.close()
+        es = null
+      }
+    },
+  }
+}
+
+export function subscribeInstanceLogs(
+  nodeId: string,
+  appId: string,
+  instId: string,
+  opts: { tail?: number; follow?: boolean; token: string },
+  handlers: {
+    onLog: (evt: LogEvent) => void
+    onOpen?: () => void
+    onError?: () => void
+  },
+): StreamSubscription {
+  const qs = new URLSearchParams({
+    tail: String(opts.tail ?? 200),
+    follow: opts.follow === false ? 'false' : 'true',
+    token: opts.token,
+  })
+  const url = `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/logs?${qs.toString()}`
+  const es = new EventSource(url)
+
+  es.onopen = () => {
+    handlers.onOpen?.()
+  }
+  es.addEventListener('log', (evt) => {
+    try {
+      const data = JSON.parse((evt as MessageEvent).data) as LogEvent
+      handlers.onLog(data)
+    } catch {
+      // ignore malformed log event
+    }
+  })
+  es.onerror = () => {
+    handlers.onError?.()
+  }
+
+  return {
+    close() {
+      es.close()
+    },
+  }
+}

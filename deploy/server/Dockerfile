@@ -1,17 +1,29 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
+WORKDIR /web
+
+RUN npm install -g pnpm@10
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY web/ ./
+RUN pnpm build
+
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
 WORKDIR /src
 
 COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+COPY --from=web-builder /web/dist ./web/dist
+
 ARG TARGETOS
 ARG TARGETARCH
 ARG APP_VERSION=0.1.0
 ARG BUILD_TIME=unknown
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embedweb -trimpath \
     -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
     -o /out/alcorops-server ./cmd/server
 
@@ -19,7 +31,7 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
-COPY --from=builder /out/alcorops-server /usr/local/bin/alcorops-server
+COPY --from=go-builder /out/alcorops-server /usr/local/bin/alcorops-server
 RUN mkdir -p /data
 
 ENV ALCOROPS_LISTEN_ADDR=:8080 \
