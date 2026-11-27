@@ -262,9 +262,11 @@ func (s *Service) RunInstanceAction(
 		resBytes, _ := json.Marshal(resp)
 		if callErr != nil {
 			_ = s.Store.FinishTask(task.ID, "failed", string(resBytes), callErr.Error())
+			s.SyncNodeApps(context.Background(), nodeID)
 			return callErr
 		}
 		_ = s.Store.FinishTask(task.ID, "succeeded", string(resBytes), "")
+		s.SyncNodeApps(context.Background(), nodeID)
 		return nil
 	}
 
@@ -282,6 +284,16 @@ func (s *Service) RunInstanceAction(
 		_ = run(bgCtx)
 	}()
 	return task, nil
+}
+
+func (s *Service) SyncNodeApps(ctx context.Context, nodeID string) {
+	syncCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var apps []protocol.AppSummary
+	if err := s.ProxyJSON(syncCtx, nodeID, http.MethodGet, "/agent/v1/apps", nil, &apps); err != nil {
+		return
+	}
+	s.Hub.UpdateSnapshotApps(nodeID, apps)
 }
 
 func (s *Service) ListTemplates() ([]protocol.TemplateInfo, error) {

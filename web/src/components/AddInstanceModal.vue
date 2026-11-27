@@ -92,8 +92,9 @@ async function handleCreate() {
   }
 
   const updates: Record<string, string> = {}
-  if (port.value.trim()) {
-    updates[props.app.network?.port_env || 'SVC_PORT'] = port.value.trim()
+  const portVal = String(port.value ?? '').trim()
+  if (portVal) {
+    updates[props.app.network?.port_env || 'SVC_PORT'] = portVal
   }
   if (selectedCards.value.length > 0) {
     updates['SVC_DEVICES'] = selectedCards.value.join(',')
@@ -187,9 +188,8 @@ async function handleCreate() {
                 <input
                   id="add-port"
                   v-model="port"
-                  type="number"
-                  min="1024"
-                  max="65535"
+                  type="text"
+                  inputmode="numeric"
                   class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px]"
                 />
               </div>

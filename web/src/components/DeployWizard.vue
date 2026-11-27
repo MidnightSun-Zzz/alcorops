@@ -365,7 +365,7 @@ function buildEnvMapForInstance(p: PlannedInstance): Record<string, string> {
     map.SVC_INTERNAL_PORT = p.internalPort
   }
   if (keys.has('SVC_CONTAINER_PORT')) {
-    map.SVC_CONTAINER_PORT = form.containerPort.trim() || '8000'
+    map.SVC_CONTAINER_PORT = String(form.containerPort ?? '').trim() || '8000'
   }
   if (needsAccelCards.value || keys.has('SVC_DEVICES')) {
     map.SVC_DEVICES = p.devices
@@ -374,10 +374,10 @@ function buildEnvMapForInstance(p: PlannedInstance): Record<string, string> {
     map.SVC_TP_SIZE = p.tpSize
   }
   if (keys.has('SVC_MAX_MODEL_LEN')) {
-    map.SVC_MAX_MODEL_LEN = form.maxModelLen.trim() || '32768'
+    map.SVC_MAX_MODEL_LEN = String(form.maxModelLen ?? '').trim() || '32768'
   }
   if (keys.has('SVC_GPU_MEM_UTIL')) {
-    map.SVC_GPU_MEM_UTIL = form.gpuMemUtil.trim() || '0.90'
+    map.SVC_GPU_MEM_UTIL = String(form.gpuMemUtil ?? '').trim() || '0.90'
   }
   if (keys.has('SVC_PIPELINE')) {
     map.SVC_PIPELINE = form.pipeline.trim() || 'OCR'
@@ -868,9 +868,8 @@ onMounted(async () => {
               <input
                 id="wiz-port"
                 v-model="form.port"
-                type="number"
-                min="1"
-                max="65535"
+                type="text"
+                inputmode="numeric"
                 class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
               />
             </div>
@@ -880,9 +879,8 @@ onMounted(async () => {
               <input
                 id="wiz-internal-port"
                 v-model="form.internalPort"
-                type="number"
-                min="1"
-                max="65535"
+                type="text"
+                inputmode="numeric"
                 class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
               />
             </div>
@@ -892,9 +890,8 @@ onMounted(async () => {
               <input
                 id="wiz-container-port"
                 v-model="form.containerPort"
-                type="number"
-                min="1"
-                max="65535"
+                type="text"
+                inputmode="numeric"
                 class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
               />
             </div>
@@ -937,7 +934,8 @@ onMounted(async () => {
                 <input
                   id="wiz-maxlen"
                   v-model="form.maxModelLen"
-                  type="number"
+                  type="text"
+                  inputmode="numeric"
                   class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
                 />
               </div>

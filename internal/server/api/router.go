@@ -554,6 +554,7 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 		DetailJSON:   string(detailBytes),
 		IPAddr:       clientIP(r),
 	})
+	s.Svc.SyncNodeApps(r.Context(), nodeID)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -582,6 +583,7 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 		DetailJSON:   string(detailBytes),
 		IPAddr:       clientIP(r),
 	})
+	s.Svc.Hub.PatchAppSettings(nodeID, appID, resp.MultiInstance, resp.Name)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -670,6 +672,7 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 			Note:        req.Note,
 		})
 	}
+	s.Svc.SyncNodeApps(r.Context(), nodeID)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -696,6 +699,7 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		TargetID:     fmt.Sprintf("%s/%s#%s", nodeID, appID, resp.InstanceID),
 		IPAddr:       clientIP(r),
 	})
+	s.Svc.SyncNodeApps(r.Context(), nodeID)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -717,6 +721,7 @@ func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 		TargetID:     fmt.Sprintf("%s/%s#%s", nodeID, appID, instID),
 		IPAddr:       clientIP(r),
 	})
+	s.Svc.SyncNodeApps(r.Context(), nodeID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -767,6 +772,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		DetailJSON:   fmt.Sprintf(`{"revision":%q}`, req.Revision),
 		IPAddr:       clientIP(r),
 	})
+	s.Svc.SyncNodeApps(r.Context(), nodeID)
 	writeJSON(w, http.StatusOK, resp)
 }
 

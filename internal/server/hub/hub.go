@@ -117,6 +117,53 @@ func (h *Hub) AllSnapshots() map[string]protocol.HeartbeatPayload {
 	return out
 }
 
+func (h *Hub) UpdateSnapshotApps(nodeID string, apps []protocol.AppSummary) {
+	h.mu.Lock()
+	snap, ok := h.snapshots[nodeID]
+	if ok {
+		copied := make([]protocol.AppSummary, len(apps))
+		copy(copied, apps)
+		for i := range copied {
+			copied[i].NodeID = nodeID
+		}
+		snap.Apps = copied
+		snap.Timestamp = time.Now().UTC()
+		h.snapshots[nodeID] = snap
+	}
+	h.mu.Unlock()
+	if ok {
+		h.notify()
+	}
+}
+
+func (h *Hub) PatchAppSettings(nodeID, appID string, multiInstance bool, name string) {
+	h.mu.Lock()
+	snap, ok := h.snapshots[nodeID]
+	updated := false
+	if ok && len(snap.Apps) > 0 {
+		copied := make([]protocol.AppSummary, len(snap.Apps))
+		copy(copied, snap.Apps)
+		for i := range copied {
+			if copied[i].ID == appID {
+				copied[i].MultiInstance = multiInstance
+				if name != "" {
+					copied[i].Name = name
+				}
+				updated = true
+			}
+		}
+		if updated {
+			snap.Apps = copied
+			snap.Timestamp = time.Now().UTC()
+			h.snapshots[nodeID] = snap
+		}
+	}
+	h.mu.Unlock()
+	if updated {
+		h.notify()
+	}
+}
+
 func (h *Hub) Subscribe() (chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	h.mu.Lock()

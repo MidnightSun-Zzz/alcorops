@@ -352,6 +352,19 @@ func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
+	// Send initial heartbeat so Hub snapshot exists with multi_instance=false
+	hbBody, _ := json.Marshal(protocol.HeartbeatPayload{
+		NodeID:       "scgpu",
+		AgentVersion: "0.1.0-test",
+		Apps:         []protocol.AppSummary{{ID: "bge-m3", Name: "BGE-M3", MultiInstance: false}},
+	})
+	agentCli := tunnel.NewHTTPClient(agentSess, 5*time.Second)
+	hbResp, err := agentCli.Post("http://control-plane/internal/heartbeat", "application/json", bytes.NewReader(hbBody))
+	if err != nil || hbResp.StatusCode != http.StatusOK {
+		t.Fatalf("heartbeat failed: resp=%v err=%v", hbResp, err)
+	}
+	_ = hbResp.Body.Close()
+
 	// 1. Viewer cannot PATCH settings -> 403
 	vSetResp := doReq(viewTok, http.MethodPatch, "/api/v1/nodes/scgpu/apps/bge-m3/settings", `{"multi_instance":true}`)
 	_ = vSetResp.Body.Close()
@@ -359,13 +372,20 @@ func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
 		t.Fatalf("expected viewer PATCH settings 403, got %d", vSetResp.StatusCode)
 	}
 
-	// 2. Operator can PATCH settings -> 200
+	// 2. Operator can PATCH settings -> 200 and overview reflects multi_instance=true immediately
 	oSetResp := doReq(opTok, http.MethodPatch, "/api/v1/nodes/scgpu/apps/bge-m3/settings", `{"multi_instance":true}`)
 	var setOut protocol.UpdateAppSettingsResponse
 	_ = json.NewDecoder(oSetResp.Body).Decode(&setOut)
 	_ = oSetResp.Body.Close()
 	if oSetResp.StatusCode != http.StatusOK || !setOut.MultiInstance {
 		t.Fatalf("expected operator PATCH settings 200, got %d (%+v)", oSetResp.StatusCode, setOut)
+	}
+	ovResp := doReq(opTok, http.MethodGet, "/api/v1/overview", "")
+	var ovDoc service.ClusterOverview
+	_ = json.NewDecoder(ovResp.Body).Decode(&ovDoc)
+	_ = ovResp.Body.Close()
+	if len(ovDoc.Nodes) != 1 || len(ovDoc.Nodes[0].Apps) != 1 || !ovDoc.Nodes[0].Apps[0].MultiInstance {
+		t.Fatalf("expected overview to reflect multi_instance=true immediately without next heartbeat, got %+v", ovDoc)
 	}
 
 	// 3. Operator cannot POST bootstrap -> 403

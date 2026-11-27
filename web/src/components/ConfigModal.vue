@@ -67,8 +67,8 @@ const imageOptions = computed(() => {
 const changedEntries = computed(() => {
   const diffs: { key: string; label: string; from: string; to: string }[] = []
   for (const f of fields.value) {
-    const cur = (form[f.key] ?? '').trim()
-    const orig = (original[f.key] ?? '').trim()
+    const cur = String(form[f.key] ?? '').trim()
+    const orig = String(original[f.key] ?? '').trim()
     if (orig === '***' && (cur === '***' || cur === '')) continue
     if (cur !== orig) {
       diffs.push({ key: f.key, label: f.label || f.key, from: orig || '(空)', to: cur || '(空)' })
@@ -124,8 +124,8 @@ async function fetchImages() {
 function validateBeforeSubmit(): Record<string, string> | null {
   const updates: Record<string, string> = {}
   for (const f of fields.value) {
-    const val = (form[f.key] ?? '').trim()
-    const orig = (original[f.key] ?? '').trim()
+    const val = String(form[f.key] ?? '').trim()
+    const orig = String(original[f.key] ?? '').trim()
     if (orig === '***' && (val === '***' || val === '')) continue
     if (val === orig) continue
 
@@ -219,13 +219,19 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 watch(
-  () => [props.open, props.instance?.ref],
-  ([isOpen]) => {
+  () => [props.open, props.instance?.ref] as const,
+  ([isOpen, nextRef], oldVal) => {
+    const wasOpen = oldVal?.[0] ?? false
+    const prevRef = oldVal?.[1]
     if (isOpen) {
-      initForm()
-      void fetchImages()
-      window.addEventListener('keydown', onKeydown)
-    } else {
+      if (!wasOpen || nextRef !== prevRef) {
+        initForm()
+        void fetchImages()
+      }
+      if (!wasOpen) {
+        window.addEventListener('keydown', onKeydown)
+      }
+    } else if (wasOpen) {
       window.removeEventListener('keydown', onKeydown)
     }
   },
@@ -376,7 +382,8 @@ onBeforeUnmount(() => {
                     <input
                       :id="`cfg-${field.key}`"
                       v-model="form[field.key]"
-                      :type="field.type === 'port' || field.type === 'int' ? 'number' : 'text'"
+                      type="text"
+                      :inputmode="field.type === 'port' || field.type === 'int' ? 'numeric' : field.type === 'float' ? 'decimal' : undefined"
                       :placeholder="original[field.key] === '***' ? '保持 *** 不变或输入新值' : ''"
                       class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px] text-[var(--fg)]"
                     />
