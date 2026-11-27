@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   AlertTriangle,
+  Box,
   ChevronDown,
   ChevronRight,
   Layers,
@@ -141,6 +142,15 @@ const filteredInstanceTotal = computed(() =>
   filteredGroups.value.reduce((sum, g) => sum + g.instances.length, 0),
 )
 
+function isGrouped(group: DisplayAppGroup): boolean {
+  return group.instances.length > 1
+}
+
+function formatVersion(v: string): string {
+  if (!v || v === '-') return ''
+  return /^\d/.test(v) ? `v${v}` : v
+}
+
 function toggleGroup(key: string) {
   collapsedGroups.value = {
     ...collapsedGroups.value,
@@ -149,7 +159,7 @@ function toggleGroup(key: string) {
 }
 
 function isGroupExpanded(group: DisplayAppGroup): boolean {
-  if (!group.app.multi_instance && group.instances.length <= 1) return true
+  if (!isGrouped(group)) return true
   return !collapsedGroups.value[group.key]
 }
 
@@ -248,9 +258,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
       <!-- App Groups & Rows -->
       <div v-if="filteredGroups.length > 0" class="divide-y divide-[var(--border-soft)]">
         <div v-for="group in filteredGroups" :key="group.key">
-          <!-- Multi-instance group header -->
+          <!-- Multi-instance group header (auto-shown when 2+ instances exist) -->
           <div
-            v-if="group.app.multi_instance"
+            v-if="isGrouped(group)"
             class="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface-2)]/35 px-5 py-2.5"
           >
             <button
@@ -294,11 +304,17 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                 v-for="inst in group.instances"
                 :key="`${group.nodeId}/${inst.ref}`"
                 class="grid grid-cols-1 items-center gap-4 px-5 py-4 transition-colors hover:bg-[var(--surface-2)]/70 lg:grid-cols-[minmax(0,1fr)_175px_150px_280px] lg:gap-5"
-                :class="{ 'pl-9': group.app.multi_instance }"
+                :class="{ 'lg:pl-10': isGrouped(group) }"
               >
                 <!-- Identity -->
                 <div class="min-w-0 space-y-1.5">
                   <div class="flex flex-wrap items-center gap-2">
+                    <Box
+                      v-if="!isGrouped(group)"
+                      :size="15"
+                      class="shrink-0 text-[var(--muted)]"
+                      aria-hidden="true"
+                    />
                     <span
                       class="h-2 w-2 shrink-0 rounded-full"
                       :class="{
@@ -313,7 +329,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                       class="text-left text-[15px] font-semibold tracking-tight text-[var(--fg)] transition-colors hover:text-[var(--accent-ink)]"
                       @click="emit('openDrawer', { nodeId: group.nodeId, app: group.app, instance: inst })"
                     >
-                      {{ group.app.multi_instance ? `${group.app.name} #${inst.instance_id}` : group.app.name }}
+                      {{ isGrouped(group) ? `${group.app.name} #${inst.instance_id}` : group.app.name }}
                     </button>
 
                     <span class="mono rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--fg-2)]">
@@ -339,7 +355,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
 
                   <div class="mono flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--muted)]">
                     <span>{{ inst.ref }}</span>
-                    <span v-if="inst.version && inst.version !== '-'">· v{{ inst.version }}</span>
+                    <span v-if="formatVersion(inst.version)">· {{ formatVersion(inst.version) }}</span>
                     <span v-if="inst.containers.length > 1">· {{ inst.containers.length }} 容器栈</span>
                     <span
                       v-if="hasNonLegacyDrift(inst)"
@@ -459,6 +475,17 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                   </template>
 
                   <div class="ml-1 flex items-center gap-1 border-l border-[var(--border)] pl-2">
+                    <button
+                      v-if="auth.canOperate && group.app.multi_instance && !isGrouped(group)"
+                      type="button"
+                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--accent-ink)]"
+                      title="新增多实例"
+                      aria-label="新增多实例"
+                      @click="emit('openAddInstance', { nodeId: group.nodeId, app: group.app })"
+                    >
+                      <Plus :size="15" />
+                    </button>
+
                     <button
                       v-if="auth.canOperate"
                       type="button"

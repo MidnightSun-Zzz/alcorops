@@ -8,19 +8,17 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: () => import('@/views/LoginView.vue'),
-      meta: { public: true, title: '登录 · AlcorOps' },
+      meta: { public: true },
     },
     {
       path: '/',
       name: 'workbench',
       component: () => import('@/views/WorkbenchView.vue'),
-      meta: { title: '模型控制台 · AlcorOps' },
     },
     {
       path: '/admin',
       name: 'admin',
       component: () => import('@/views/AdminView.vue'),
-      meta: { title: '任务审计与系统管理 · AlcorOps' },
     },
     {
       path: '/:pathMatch(.*)*',
@@ -52,10 +50,8 @@ router.beforeEach(async (to) => {
   return true
 })
 
-router.afterEach((to) => {
-  if (typeof to.meta.title === 'string') {
-    document.title = to.meta.title
-  }
+router.afterEach(() => {
+  document.title = 'AlcorOps'
 })
 
 export default router
