@@ -16,6 +16,7 @@ import (
 
 	"github.com/alcorops/alcorops/internal/agent/accel"
 	"github.com/alcorops/alcorops/internal/agent/apps"
+	"github.com/alcorops/alcorops/internal/agent/bench"
 	agentdocker "github.com/alcorops/alcorops/internal/agent/docker"
 	agentserver "github.com/alcorops/alcorops/internal/agent/server"
 	"github.com/alcorops/alcorops/internal/shared/protocol"
@@ -37,6 +38,7 @@ func main() {
 	token := flag.String("token", envOr("ALCOROPS_AGENT_TOKEN", ""), "Agent bearer authentication token")
 	appsRoot := flag.String("apps-root", envOr("ALCOROPS_APPS_ROOT", "/data/ai/apps"), "Managed apps root directory")
 	modelsRoot := flag.String("models-root", envOr("ALCOROPS_MODELS_ROOT", "/data/ai/models"), "Model weights root directory")
+	benchRoot := flag.String("bench-root", envOr("ALCOROPS_BENCH_ROOT", "/data/ai/bench"), "EvalScope benchmark root directory")
 	hbInterval := flag.Duration("heartbeat-interval", 5*time.Second, "Heartbeat interval")
 	flag.Parse()
 
@@ -52,7 +54,8 @@ func main() {
 
 	prober := accel.AutoDetect()
 	mgr := apps.NewManager(*appsRoot, *modelsRoot, dockerCli, prober)
-	router := agentserver.NewRouter(mgr)
+	benchRunner := bench.NewRunner(*benchRoot, mgr)
+	router := agentserver.NewRouter(mgr, benchRunner)
 
 	log.Printf("alcorops-agent %s starting (node_id=%s, accel=%s, apps=%s, server=%s)",
 		version.Version, *nodeID, prober.Type(), *appsRoot, *serverURL)

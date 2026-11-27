@@ -5,6 +5,7 @@ import {
   Activity,
   Cpu,
   Download,
+  Gauge,
   LogOut,
   RefreshCw,
   Rocket,
@@ -147,6 +148,19 @@ function handleRefresh() {
         >
           <Rocket :size="16" class="shrink-0" />
           <span class="flex-1">部署新模型</span>
+        </RouterLink>
+
+        <RouterLink
+          to="/benchmarks"
+          class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
+          :class="
+            route.name === 'benchmarks'
+              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
+          "
+        >
+          <Gauge :size="16" class="shrink-0" />
+          <span class="flex-1">性能压测</span>
         </RouterLink>
 
         <RouterLink

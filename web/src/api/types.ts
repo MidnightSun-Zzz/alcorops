@@ -326,3 +326,170 @@ export interface BootstrapResponse {
   task_id: string
   task: Task
 }
+
+// --- Phase 4: EvalScope Benchmark ---
+export interface BenchCaseSpec {
+  parallel: number
+  number: number
+  min_prompt_length: number
+  max_prompt_length: number
+  min_tokens: number
+  max_tokens: number
+  prefix_length?: number
+  read_timeout?: number
+  connect_timeout?: number
+}
+
+export interface BenchPreset {
+  id: string
+  name: string
+  description: string
+  cases: BenchCaseSpec[]
+}
+
+export interface BenchPresetsResponse {
+  available: boolean
+  engine: string
+  engine_version: string
+  base_image: string
+  image_ready: boolean
+  active_run_id?: string
+  presets: BenchPreset[]
+  error?: string
+}
+
+export interface StartBenchRequest {
+  node_id: string
+  app_id: string
+  instance_id: string
+  preset?: string
+  cases?: BenchCaseSpec[]
+  model_name?: string
+  endpoint?: string
+  note?: string
+}
+
+export interface BenchCardSample {
+  index: number
+  temp_c: number
+  power_w: number
+  power_cap_w: number
+  vram_pct: number
+  util_pct: number
+  vram_used_mib: number
+  vram_total_mib: number
+}
+
+export interface BenchHardwareSample {
+  ts: number
+  accelerator: string
+  cards: BenchCardSample[]
+}
+
+export interface BenchHardwareSummary {
+  target_devices: number[]
+  sample_count: number
+  peak_util_pct: number
+  avg_util_pct: number
+  peak_vram_mib: number
+  peak_vram_pct: number
+  peak_power_w: number
+  avg_power_w: number
+  peak_temp_c: number
+}
+
+export interface BenchCaseResult {
+  id?: number
+  run_id?: string
+  case_name: string
+  parallel: number
+  num_requests: number
+  in_tokens: number
+  out_tokens: number
+  success: number
+  failed: number
+  success_rate: number
+  qps: number
+  out_tok_s: number
+  total_tok_s: number
+  ttft_avg_s: number
+  ttft_p50_s: number
+  ttft_p95_s: number
+  ttft_p99_s: number
+  tpot_avg_s: number
+  tpot_p95_s: number
+  latency_avg_s: number
+  latency_p95_s: number
+}
+
+export interface BenchRunDetail {
+  id: string
+  node_id: string
+  app_id: string
+  instance_id: string
+  model_name: string
+  endpoint: string
+  app_version: string
+  devices: string
+  tp_size: number
+  preset: string
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | string
+  note: string
+  error_msg: string
+  remote_dir: string
+  report_md: string
+  operator_id: string
+  cases_spec?: BenchCaseSpec[]
+  hardware_summary?: BenchHardwareSummary
+  hardware_samples?: BenchHardwareSample[]
+  cases: BenchCaseResult[]
+  current_case?: string
+  case_index?: number
+  total_cases?: number
+  started_at?: string
+  finished_at?: string
+  created_at: string
+}
+
+export interface BenchCompareResponse {
+  runs: BenchRunDetail[]
+}
+
+export interface BenchStatusEvent {
+  run_id: string
+  status: string
+  current_case?: string
+  case_index?: number
+  total_cases?: number
+  message?: string
+}
+
+export interface BenchLogEvent {
+  run_id: string
+  case_name?: string
+  stream: string
+  line: string
+  ts: string
+}
+
+export interface BenchHardwareEvent {
+  run_id: string
+  sample: BenchHardwareSample
+}
+
+export interface BenchCaseDoneEvent {
+  run_id: string
+  case: BenchCaseResult
+}
+
+export interface BenchDoneEvent {
+  run_id: string
+  status: string
+  error_msg?: string
+  report_md?: string
+  hardware_summary?: BenchHardwareSummary
+  hardware_samples?: BenchHardwareSample[]
+  cases: BenchCaseResult[]
+  finished_at?: string
+  run?: BenchRunDetail
+}

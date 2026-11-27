@@ -47,6 +47,7 @@ func main() {
 		log.Fatalf("open sqlite store %s: %v", *dbPath, err)
 	}
 	defer st.Close()
+	_ = st.FailStaleBenchRuns()
 
 	initPass := *adminPass
 	generatedPass := false

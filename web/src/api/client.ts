@@ -3,6 +3,14 @@ import type {
   ActionResponse,
   AppSummary,
   AuditLog,
+  BenchCaseDoneEvent,
+  BenchCompareResponse,
+  BenchDoneEvent,
+  BenchHardwareEvent,
+  BenchLogEvent,
+  BenchPresetsResponse,
+  BenchRunDetail,
+  BenchStatusEvent,
   BootstrapNodeRequest,
   BootstrapResponse,
   ClusterOverview,
@@ -18,6 +26,7 @@ import type {
   NodeOverview,
   RevisionInfo,
   RollbackRequest,
+  StartBenchRequest,
   Task,
   TemplateInfo,
   UpdateAppSettingsRequest,
@@ -420,6 +429,116 @@ export function subscribeInstanceLogs(
 
   return {
     close() {
+      es.close()
+    },
+  }
+}
+
+// --- Phase 4: EvalScope Benchmark ---
+export function getBenchPresets(nodeId: string) {
+  return apiFetch<BenchPresetsResponse>(`/api/v1/benchmarks/presets?node=${encodeURIComponent(nodeId)}`)
+}
+
+export function listBenchmarks(params: { node?: string; app?: string; status?: string; limit?: number } = {}) {
+  const qs = new URLSearchParams()
+  if (params.node) qs.set('node', params.node)
+  if (params.app) qs.set('app', params.app)
+  if (params.status) qs.set('status', params.status)
+  if (params.limit) qs.set('limit', String(params.limit))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return apiFetch<BenchRunDetail[]>(`/api/v1/benchmarks${suffix}`)
+}
+
+export function startBenchmark(body: StartBenchRequest) {
+  return apiFetch<BenchRunDetail>('/api/v1/benchmarks', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function getBenchmark(runId: string) {
+  return apiFetch<BenchRunDetail>(`/api/v1/benchmarks/${encodeURIComponent(runId)}`)
+}
+
+export function cancelBenchmark(runId: string) {
+  return apiFetch<{ ok: boolean }>(`/api/v1/benchmarks/${encodeURIComponent(runId)}/cancel`, {
+    method: 'POST',
+  })
+}
+
+export function compareBenchmarks(ids: string[]) {
+  return apiFetch<BenchCompareResponse>(`/api/v1/benchmarks/compare?ids=${encodeURIComponent(ids.join(','))}`)
+}
+
+export function subscribeBenchmarkStream(
+  runId: string,
+  token: string,
+  handlers: {
+    onStatus?: (evt: BenchStatusEvent) => void
+    onLog?: (evt: BenchLogEvent) => void
+    onHardware?: (evt: BenchHardwareEvent) => void
+    onCaseDone?: (evt: BenchCaseDoneEvent) => void
+    onDone?: (evt: BenchDoneEvent) => void
+    onOpen?: () => void
+    onError?: () => void
+  },
+): StreamSubscription {
+  const url = `/api/v1/benchmarks/${encodeURIComponent(runId)}/stream?token=${encodeURIComponent(token)}`
+  const es = new EventSource(url)
+  let closed = false
+
+  es.onopen = () => {
+    if (!closed) handlers.onOpen?.()
+  }
+  es.addEventListener('status', (evt) => {
+    if (closed) return
+    try {
+      handlers.onStatus?.(JSON.parse((evt as MessageEvent).data) as BenchStatusEvent)
+    } catch {
+      // ignore malformed frame
+    }
+  })
+  es.addEventListener('log', (evt) => {
+    if (closed) return
+    try {
+      handlers.onLog?.(JSON.parse((evt as MessageEvent).data) as BenchLogEvent)
+    } catch {
+      // ignore malformed frame
+    }
+  })
+  es.addEventListener('hardware', (evt) => {
+    if (closed) return
+    try {
+      handlers.onHardware?.(JSON.parse((evt as MessageEvent).data) as BenchHardwareEvent)
+    } catch {
+      // ignore malformed frame
+    }
+  })
+  es.addEventListener('case_done', (evt) => {
+    if (closed) return
+    try {
+      handlers.onCaseDone?.(JSON.parse((evt as MessageEvent).data) as BenchCaseDoneEvent)
+    } catch {
+      // ignore malformed frame
+    }
+  })
+  es.addEventListener('done', (evt) => {
+    if (closed) return
+    closed = true
+    try {
+      handlers.onDone?.(JSON.parse((evt as MessageEvent).data) as BenchDoneEvent)
+    } catch {
+      // ignore malformed frame
+    }
+    es.close()
+  })
+  es.onerror = () => {
+    if (!closed) handlers.onError?.()
+  }
+
+  return {
+    close() {
+      closed = true
       es.close()
     },
   }

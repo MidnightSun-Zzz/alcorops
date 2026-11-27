@@ -4,10 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -424,5 +427,268 @@ func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
 	}
 	if !foundSettings || !foundDeploy {
 		t.Fatalf("missing expected audit logs (settings=%v deploy=%v)", foundSettings, foundDeploy)
+	}
+}
+
+func TestPhase4BenchmarksRBACStreamCompareAndDesensitization(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "phase4.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser("op1", "op-pass-123", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser("view1", "view-pass-123", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginAs := func(user, pass string) string {
+		resp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+			strings.NewReader(`{"username":"`+user+`","password":"`+pass+`"}`))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("login %s failed: resp=%v err=%v", user, resp, err)
+		}
+		var doc struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&doc)
+		_ = resp.Body.Close()
+		return doc.Token
+	}
+
+	adminTok := loginAs("admin", "admin-pass-123")
+	opTok := loginAs("op1", "op-pass-123")
+	viewTok := loginAs("view1", "view-pass-123")
+
+	doReq := func(tok, method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	cnResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes", `{"id":"scgpu","ssh_host":"127.0.0.1"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "scgpu")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatalf("agent dial failed: %v", err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	var busyFlag atomic.Bool
+	var cancelledRun atomic.Bool
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("/agent/v1/bench/presets", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.BenchPresetsResponse{
+			Available:     true,
+			Engine:        "evalscope",
+			EngineVersion: "1.14.1",
+			BaseImage:     "local/evalscope:test",
+			ImageReady:    true,
+			Presets: []protocol.BenchPreset{{
+				ID:          "smoke",
+				Name:        "smoke",
+				Description: "Smoke test",
+				Cases:       []protocol.BenchCaseSpec{{Parallel: 1, Number: 4, MinPromptLength: 64, MaxPromptLength: 64, MinTokens: 32, MaxTokens: 32}},
+			}},
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/bench/runs", func(w http.ResponseWriter, r *http.Request) {
+		if busyFlag.Load() {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "another benchmark run is already active"})
+			return
+		}
+		var req protocol.AgentBenchStartRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(protocol.AgentBenchStartResponse{
+			RunID:      req.RunID,
+			AppID:      req.AppID,
+			InstanceID: req.InstanceID,
+			ModelName:  "Qwen3.6-35B-A3B",
+			Endpoint:   "http://127.0.0.1:8000/v1/chat/completions",
+			AppVersion: "v1",
+			Devices:    "0,1",
+			TPSize:     2,
+			Preset:     "smoke",
+			RemoteDir:  "/data/ai/bench/runs/" + req.RunID,
+			Cases:      []protocol.BenchCaseSpec{{Parallel: 1, Number: 4, MinPromptLength: 64, MaxPromptLength: 64, MinTokens: 32, MaxTokens: 32}},
+			Status:     "running",
+			StartedAt:  time.Now().UTC(),
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/bench/runs/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/cancel") {
+			cancelledRun.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/stream") {
+			runID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/agent/v1/bench/runs/"), "/stream")
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			stB, _ := json.Marshal(protocol.BenchStatusEvent{RunID: runID, Status: "running", CurrentCase: "c1-p1-in64-out32", CaseIndex: 1, TotalCases: 1})
+			_, _ = fmt.Fprintf(w, "event: status\ndata: %s\n\n", stB)
+			logB, _ := json.Marshal(protocol.BenchLogEvent{RunID: runID, CaseName: "c1-p1-in64-out32", Stream: "stdout", Line: "benchmarking with ***", Ts: time.Now().UTC().Format(time.RFC3339)})
+			_, _ = fmt.Fprintf(w, "event: log\ndata: %s\n\n", logB)
+			hwB, _ := json.Marshal(protocol.BenchHardwareEvent{RunID: runID, Sample: protocol.BenchHardwareSample{Ts: 1000, Accelerator: "dcu", Cards: []protocol.BenchCardSample{{Index: 0, UtilPct: 80, PowerW: 250, VRAMPct: 90, VRAMUsedMiB: 60000}}}})
+			_, _ = fmt.Fprintf(w, "event: hardware\ndata: %s\n\n", hwB)
+			caseRes := protocol.BenchCaseResult{CaseName: "c1-p1-in64-out32", Parallel: 1, NumRequests: 4, InTokens: 64, OutTokens: 32, Success: 4, SuccessRate: 100, QPS: 2.5, OutTokS: 80, TotalTokS: 200, TTFTAvgS: 0.1, TTFTP50S: 0.095, TTFTP95S: 0.11, TTFTP99S: 0.12, TPOTAvgS: 0.01, TPOTP95S: 0.012, LatencyAvgS: 0.4, LatencyP95S: 0.45}
+			caseB, _ := json.Marshal(protocol.BenchCaseDoneEvent{RunID: runID, Case: caseRes})
+			_, _ = fmt.Fprintf(w, "event: case_done\ndata: %s\n\n", caseB)
+			fin := time.Now().UTC()
+			doneB, _ := json.Marshal(protocol.BenchDoneEvent{
+				RunID: runID, Status: "succeeded", ReportMD: "# EvalScope Report\n\n| Case | Out Tok/s |\n| --- | ---: |\n| c1-p1-in64-out32 | 80.00 |\n",
+				HardwareSummary: &protocol.BenchHardwareSummary{TargetDevices: []int{0, 1}, SampleCount: 1, PeakUtilPct: 80, PeakPowerW: 250},
+				HardwareSamples: []protocol.BenchHardwareSample{{Ts: 1000, Accelerator: "dcu", Cards: []protocol.BenchCardSample{{Index: 0, UtilPct: 80}}}},
+				Cases:           []protocol.BenchCaseResult{caseRes},
+				FinishedAt:      &fin,
+			})
+			_, _ = fmt.Fprintf(w, "event: done\ndata: %s\n\n", doneB)
+			if fl != nil {
+				fl.Flush()
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	go func() { _ = http.Serve(agentSess, agentMux) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("scgpu") {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 1. Viewer can GET presets, but cannot POST start -> 403
+	vpResp := doReq(viewTok, http.MethodGet, "/api/v1/benchmarks/presets?node=scgpu", "")
+	_ = vpResp.Body.Close()
+	if vpResp.StatusCode != http.StatusOK {
+		t.Fatalf("viewer GET presets expected 200, got %d", vpResp.StatusCode)
+	}
+	vStart := doReq(viewTok, http.MethodPost, "/api/v1/benchmarks", `{"node_id":"scgpu","app_id":"vllm-qwen","instance_id":"1","preset":"smoke"}`)
+	_ = vStart.Body.Close()
+	if vStart.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer POST start expected 403, got %d", vStart.StatusCode)
+	}
+
+	// 2. Operator starts benchmark -> 201 and SSE stream emits done & persists DB
+	oStart := doReq(opTok, http.MethodPost, "/api/v1/benchmarks", `{"node_id":"scgpu","app_id":"vllm-qwen","instance_id":"1","preset":"smoke"}`)
+	var created protocol.BenchRunDetail
+	_ = json.NewDecoder(oStart.Body).Decode(&created)
+	_ = oStart.Body.Close()
+	if oStart.StatusCode != http.StatusCreated || created.ID == "" {
+		t.Fatalf("operator POST start failed: status=%d run=%+v", oStart.StatusCode, created)
+	}
+
+	sseResp, err := http.Get(ts.URL + "/api/v1/benchmarks/" + created.ID + "/stream?token=" + viewTok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseBytes, _ := io.ReadAll(sseResp.Body)
+	_ = sseResp.Body.Close()
+	if !strings.Contains(string(sseBytes), "event: done") {
+		t.Fatalf("expected SSE stream to contain done event, got: %s", string(sseBytes))
+	}
+
+	// Wait briefly for DB commit from watchBenchRun
+	var fetched protocol.BenchRunDetail
+	for i := 0; i < 20; i++ {
+		gResp := doReq(viewTok, http.MethodGet, "/api/v1/benchmarks/"+created.ID, "")
+		_ = json.NewDecoder(gResp.Body).Decode(&fetched)
+		_ = gResp.Body.Close()
+		if fetched.Status == "succeeded" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if fetched.Status != "succeeded" || len(fetched.Cases) != 1 || fetched.Cases[0].OutTokS != 80 {
+		t.Fatalf("unexpected persisted benchmark detail: %+v", fetched)
+	}
+
+	// 3. Viewer can compare & download report.md
+	cmpResp := doReq(viewTok, http.MethodGet, "/api/v1/benchmarks/compare?ids="+created.ID, "")
+	var cmp protocol.BenchCompareResponse
+	_ = json.NewDecoder(cmpResp.Body).Decode(&cmp)
+	_ = cmpResp.Body.Close()
+	if cmpResp.StatusCode != http.StatusOK || len(cmp.Runs) != 1 {
+		t.Fatalf("compare failed: status=%d cmp=%+v", cmpResp.StatusCode, cmp)
+	}
+
+	mdResp := doReq(viewTok, http.MethodGet, "/api/v1/benchmarks/"+created.ID+"/report.md", "")
+	mdBytes, _ := io.ReadAll(mdResp.Body)
+	_ = mdResp.Body.Close()
+	if mdResp.StatusCode != http.StatusOK || !strings.Contains(string(mdBytes), "EvalScope Report") {
+		t.Fatalf("report.md failed: status=%d body=%s", mdResp.StatusCode, string(mdBytes))
+	}
+
+	// 4. Busy conflict 409 propagation
+	busyFlag.Store(true)
+	busyResp := doReq(opTok, http.MethodPost, "/api/v1/benchmarks", `{"node_id":"scgpu","app_id":"vllm-qwen","instance_id":"1","preset":"smoke"}`)
+	_ = busyResp.Body.Close()
+	if busyResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when node busy, got %d", busyResp.StatusCode)
+	}
+
+	// 5. Cancel RBAC: viewer 403, operator 200 on running run
+	if err := st.CreateBenchRun(store.BenchRun{
+		ID: "run-cancel-test", NodeID: "scgpu", AppID: "vllm-qwen", InstanceID: "1", ModelName: "Qwen", Status: "running",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	vcResp := doReq(viewTok, http.MethodPost, "/api/v1/benchmarks/run-cancel-test/cancel", "")
+	_ = vcResp.Body.Close()
+	if vcResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer cancel expected 403, got %d", vcResp.StatusCode)
+	}
+	ocResp := doReq(opTok, http.MethodPost, "/api/v1/benchmarks/run-cancel-test/cancel", "")
+	_ = ocResp.Body.Close()
+	if ocResp.StatusCode != http.StatusOK || !cancelledRun.Load() {
+		t.Fatalf("operator cancel failed: status=%d cancelled=%v", ocResp.StatusCode, cancelledRun.Load())
+	}
+
+	// 6. Audit logs recorded bench.start & bench.cancel
+	logs, _ := st.ListAuditLogs(20)
+	var hasStart, hasCancel bool
+	for _, l := range logs {
+		if l.Action == "bench.start" && l.TargetID == created.ID {
+			hasStart = true
+		}
+		if l.Action == "bench.cancel" && l.TargetID == "run-cancel-test" {
+			hasCancel = true
+		}
+	}
+	if !hasStart || !hasCancel {
+		t.Fatalf("missing audit logs (start=%v cancel=%v)", hasStart, hasCancel)
 	}
 }

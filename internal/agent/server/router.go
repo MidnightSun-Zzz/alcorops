@@ -2,16 +2,18 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/alcorops/alcorops/internal/agent/apps"
+	"github.com/alcorops/alcorops/internal/agent/bench"
 	"github.com/alcorops/alcorops/internal/shared/protocol"
 	"github.com/alcorops/alcorops/internal/shared/version"
 )
 
-func NewRouter(mgr *apps.Manager) http.Handler {
+func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
 	r := chi.NewRouter()
 
 	r.Get("/agent/v1/health", func(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +202,76 @@ func NewRouter(mgr *apps.Manager) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	})
+
+	if benchRunner != nil {
+		r.Get("/agent/v1/bench/presets", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, benchRunner.PresetsInfo(r.Context()))
+		})
+
+		r.Post("/agent/v1/bench/runs", func(w http.ResponseWriter, r *http.Request) {
+			var req protocol.AgentBenchStartRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			resp, err := benchRunner.Start(r.Context(), req)
+			if err != nil {
+				if errors.Is(err, bench.ErrBusy) {
+					writeErr(w, http.StatusConflict, err)
+					return
+				}
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, resp)
+		})
+
+		r.Get("/agent/v1/bench/runs/{runID}", func(w http.ResponseWriter, r *http.Request) {
+			detail, err := benchRunner.GetRun(chi.URLParam(r, "runID"))
+			if err != nil {
+				if errors.Is(err, bench.ErrNotFound) {
+					writeErr(w, http.StatusNotFound, err)
+					return
+				}
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, detail)
+		})
+
+		r.Get("/agent/v1/bench/runs/{runID}/stream", func(w http.ResponseWriter, r *http.Request) {
+			runID := chi.URLParam(r, "runID")
+			if _, err := benchRunner.GetRun(runID); err != nil {
+				if errors.Is(err, bench.ErrNotFound) {
+					writeErr(w, http.StatusNotFound, err)
+					return
+				}
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Connection", "keep-alive")
+			w.Header().Set("X-Accel-Buffering", "no")
+			flusher, _ := w.(http.Flusher)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			_ = benchRunner.Stream(r.Context(), runID, w, flusher)
+		})
+
+		r.Post("/agent/v1/bench/runs/{runID}/cancel", func(w http.ResponseWriter, r *http.Request) {
+			if err := benchRunner.Cancel(chi.URLParam(r, "runID")); err != nil {
+				if errors.Is(err, bench.ErrNotFound) {
+					writeErr(w, http.StatusNotFound, err)
+					return
+				}
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		})
+	}
 
 	return r
 }

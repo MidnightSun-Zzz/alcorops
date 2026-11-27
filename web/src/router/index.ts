@@ -21,6 +21,11 @@ const router = createRouter({
       component: () => import('@/views/DeployView.vue'),
     },
     {
+      path: '/benchmarks',
+      name: 'benchmarks',
+      component: () => import('@/views/BenchmarkView.vue'),
+    },
+    {
       path: '/admin',
       name: 'admin',
       component: () => import('@/views/AdminView.vue'),

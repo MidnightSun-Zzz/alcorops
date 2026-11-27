@@ -70,8 +70,17 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 		ar.Get("/nodes/{nodeID}/hardware", s.handleNodeHardware)
 		ar.Get("/nodes/{nodeID}/models", s.handleNodeModels)
 		ar.Get("/nodes/{nodeID}/images", s.handleNodeImages)
+		ar.Get("/nodes/{nodeID}/bench/presets", s.handleBenchPresets)
 		ar.Get("/nodes/{nodeID}/apps/{appID}/instances/{instID}/logs", s.handleInstanceLogs)
 		ar.Get("/nodes/{nodeID}/apps/{appID}/revisions", s.handleListRevisions)
+
+		// Benchmarks (read/compare/report for all authenticated; start/cancel for operator/admin)
+		ar.Get("/benchmarks/presets", s.handleBenchPresets)
+		ar.Get("/benchmarks/compare", s.handleCompareBenchmarks)
+		ar.Get("/benchmarks", s.handleListBenchmarks)
+		ar.Get("/benchmarks/{runID}", s.handleGetBenchmark)
+		ar.Get("/benchmarks/{runID}/stream", s.handleStreamBenchmark)
+		ar.Get("/benchmarks/{runID}/report.md", s.handleDownloadBenchReport)
 
 		// Operator + Admin mutating routes
 		ar.Group(func(op chi.Router) {
@@ -84,6 +93,9 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 			op.Post("/nodes/{nodeID}/apps/{appID}/instances", s.handleCreateInstance)
 			op.Delete("/nodes/{nodeID}/apps/{appID}/instances/{instID}", s.handleDeleteInstance)
 			op.Post("/nodes/{nodeID}/apps/{appID}/rollback", s.handleRollback)
+
+			op.Post("/benchmarks", s.handleStartBenchmark)
+			op.Post("/benchmarks/{runID}/cancel", s.handleCancelBenchmark)
 		})
 
 		// Admin-only routes

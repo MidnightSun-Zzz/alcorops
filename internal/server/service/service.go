@@ -34,13 +34,16 @@ type Service struct {
 	AgentBinaryPath string
 	inflightMu      sync.Mutex
 	inflight        map[string]inflightAction
+	benchMu         sync.Mutex
+	benchHubs       map[string]*benchStreamHub
 }
 
 func New(st *store.Store, h *hub.Hub) *Service {
 	return &Service{
-		Store:    st,
-		Hub:      h,
-		inflight: make(map[string]inflightAction),
+		Store:     st,
+		Hub:       h,
+		inflight:  make(map[string]inflightAction),
+		benchHubs: make(map[string]*benchStreamHub),
 	}
 }
 

@@ -234,6 +234,10 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
 	}
+	if err := ensureBenchColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply bench column migrations: %w", err)
+	}
 	return &Store{db: db}, nil
 }
 
