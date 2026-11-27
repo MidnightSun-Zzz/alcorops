@@ -104,6 +104,7 @@ type ActionRequest struct {
 	Snapshot      bool `json:"snapshot,omitempty"`
 	NoWait        bool `json:"no_wait,omitempty"`
 	StopConflicts bool `json:"stop_conflicts,omitempty"`
+	Force         bool `json:"force,omitempty"`
 }
 
 type ActionResponse struct {

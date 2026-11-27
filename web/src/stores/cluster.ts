@@ -145,22 +145,39 @@ export const useClusterStore = defineStore('cluster', () => {
   function trackTask(task: Task) {
     const toast = useToastStore()
     const key = instanceTaskKey(task.node_id, task.app_id, task.instance_id)
+
+    // Cancel any previous polling timer for the same instance so start/stop cannot ping-pong
+    const prevTimer = taskPollTimers.get(key)
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer)
+      taskPollTimers.delete(key)
+    }
+
     runningTasks.value = { ...runningTasks.value, [key]: task }
 
     const poll = async () => {
       try {
+        if (runningTasks.value[key]?.id !== task.id) {
+          return
+        }
         const latest = await api.getTask(task.id)
+        if (runningTasks.value[key]?.id !== task.id) {
+          return
+        }
         runningTasks.value = { ...runningTasks.value, [key]: latest }
         if (latest.status === 'running' || latest.status === 'pending') {
           const id = window.setTimeout(poll, 1500)
-          taskPollTimers.set(task.id, id)
+          taskPollTimers.set(key, id)
           return
         }
-        taskPollTimers.delete(task.id)
+        taskPollTimers.delete(key)
         await refreshNow(false)
         const label = ACTION_LABEL[latest.action as InstanceActionType] || latest.action
         if (latest.status === 'succeeded') {
           toast.push('success', `${latest.app_id}#${latest.instance_id} ${label}完成`, `${latest.node_id}`)
+        } else if (latest.status === 'cancelled') {
+          // Superseded by a newer operation (e.g. force stop); no error toast needed
+          return
         } else {
           toast.push(
             'error',
@@ -170,13 +187,13 @@ export const useClusterStore = defineStore('cluster', () => {
           )
         }
       } catch {
-        taskPollTimers.delete(task.id)
+        taskPollTimers.delete(key)
       }
     }
 
     if (task.status === 'running' || task.status === 'pending') {
       const id = window.setTimeout(poll, 1200)
-      taskPollTimers.set(task.id, id)
+      taskPollTimers.set(key, id)
     }
   }
 
@@ -188,7 +205,7 @@ export const useClusterStore = defineStore('cluster', () => {
     body: ActionRequest = {},
   ) {
     const toast = useToastStore()
-    const label = ACTION_LABEL[action]
+    const label = action === 'stop' && body.force ? '强制停止' : ACTION_LABEL[action]
     try {
       const task = await api.runInstanceAction(nodeId, appId, instId, action, body, false)
       toast.push('info', `已提交${label}任务`, `${appId}#${instId} (${nodeId})`, 3200)

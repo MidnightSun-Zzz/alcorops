@@ -412,3 +412,51 @@ network:
 		}
 	}
 }
+
+func TestStoppedContainerDrifted(t *testing.T) {
+	inst := &InstanceSpec{
+		AppID:      "sglang-demo",
+		InstanceID: "1",
+		Project:    "sglang-demo-1",
+		Manifest:   &manifest.ServiceManifest{ID: "sglang-demo"},
+		Env: map[string]string{
+			"SVC_DEVICES": "2,3",
+			"SVC_PORT":    "30010",
+			"SVC_VERSION": "1.0.0",
+			"SVC_IMAGE":   "local/sglang:1.0",
+		},
+	}
+
+	makeStopped := func(managed bool, devices, port, ver, img string) *types.ContainerJSON {
+		labels := map[string]string{
+			"alcorops.devices":         devices,
+			"alcorops.port":            port,
+			"alcorops.service.version": ver,
+		}
+		if managed {
+			labels["alcorops.managed"] = "true"
+		}
+		return &types.ContainerJSON{
+			ContainerJSONBase: &types.ContainerJSONBase{
+				State: &types.ContainerState{Status: "exited"},
+			},
+			Config: &container.Config{
+				Image:  img,
+				Labels: labels,
+			},
+		}
+	}
+
+	if stoppedContainerDrifted(inst, makeStopped(true, "2,3", "30010", "1.0.0", "local/sglang:1.0")) {
+		t.Fatal("expected no drift when stopped container matches .env")
+	}
+	if !stoppedContainerDrifted(inst, makeStopped(true, "2,3,4,5", "30000", "1.0.0", "local/sglang:1.0")) {
+		t.Fatal("expected drift when stopped managed container has old devices/port")
+	}
+	if !stoppedContainerDrifted(inst, makeStopped(true, "2,3", "30010", "1.0.0", "local/sglang:0.9")) {
+		t.Fatal("expected drift when stopped managed container has old image")
+	}
+	if stoppedContainerDrifted(inst, makeStopped(false, "2,3,4,5", "30000", "1.0.0", "local/sglang:1.0")) {
+		t.Fatal("expected legacy unmanaged container not to trigger managed drift recreate")
+	}
+}

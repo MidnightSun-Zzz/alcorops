@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -22,14 +23,25 @@ import (
 	"github.com/alcorops/alcorops/internal/shared/protocol"
 )
 
+type inflightAction struct {
+	taskID string
+	cancel context.CancelFunc
+}
+
 type Service struct {
 	Store           *store.Store
 	Hub             *hub.Hub
 	AgentBinaryPath string
+	inflightMu      sync.Mutex
+	inflight        map[string]inflightAction
 }
 
 func New(st *store.Store, h *hub.Hub) *Service {
-	return &Service{Store: st, Hub: h}
+	return &Service{
+		Store:    st,
+		Hub:      h,
+		inflight: make(map[string]inflightAction),
+	}
 }
 
 type NodeOverview struct {
@@ -254,6 +266,8 @@ func (s *Service) RunInstanceAction(
 		IPAddr:       ipAddr,
 	})
 
+	instanceKey := fmt.Sprintf("%s/%s#%s", nodeID, appID, instID)
+
 	run := func(runCtx context.Context) error {
 		var resp protocol.ActionResponse
 		agentPath := fmt.Sprintf("/agent/v1/apps/%s/instances/%s/%s",
@@ -261,6 +275,10 @@ func (s *Service) RunInstanceAction(
 		callErr := s.ProxyJSON(runCtx, nodeID, http.MethodPost, agentPath, req, &resp)
 		resBytes, _ := json.Marshal(resp)
 		if callErr != nil {
+			if runCtx.Err() == context.Canceled {
+				_ = s.Store.FinishTask(task.ID, "cancelled", string(resBytes), "cancelled by newer action")
+				return callErr
+			}
 			_ = s.Store.FinishTask(task.ID, "failed", string(resBytes), callErr.Error())
 			s.SyncNodeApps(context.Background(), nodeID)
 			return callErr
@@ -278,9 +296,26 @@ func (s *Service) RunInstanceAction(
 		return s.Store.GetTask(task.ID)
 	}
 
+	bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	s.inflightMu.Lock()
+	if s.inflight == nil {
+		s.inflight = make(map[string]inflightAction)
+	}
+	if prev, ok := s.inflight[instanceKey]; ok {
+		prev.cancel()
+	}
+	s.inflight[instanceKey] = inflightAction{taskID: task.ID, cancel: cancel}
+	s.inflightMu.Unlock()
+
 	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-		defer cancel()
+		defer func() {
+			cancel()
+			s.inflightMu.Lock()
+			if cur, ok := s.inflight[instanceKey]; ok && cur.taskID == task.ID {
+				delete(s.inflight, instanceKey)
+			}
+			s.inflightMu.Unlock()
+		}()
 		_ = run(bgCtx)
 	}()
 	return task, nil

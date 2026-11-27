@@ -331,13 +331,13 @@ func (m *Manager) DiscoverApps(ctx context.Context) ([]protocol.AppSummary, erro
 	return apps, nil
 }
 
-func detectDrift(inst *InstanceSpec, info *types.ContainerJSON) []string {
-	if info == nil || info.State == nil || info.State.Status != "running" || info.Config == nil {
+func managedConfigDrifts(inst *InstanceSpec, info *types.ContainerJSON) []string {
+	if info == nil || info.Config == nil {
 		return nil
 	}
 	labels := info.Config.Labels
 	if labels["alcorops.managed"] != "true" {
-		return []string{"legacy-container"}
+		return nil
 	}
 	var drifts []string
 	if labels["alcorops.devices"] != inst.Devices() {
@@ -357,6 +357,23 @@ func detectDrift(inst *InstanceSpec, info *types.ContainerJSON) []string {
 		drifts = append(drifts, "image")
 	}
 	return drifts
+}
+
+func detectDrift(inst *InstanceSpec, info *types.ContainerJSON) []string {
+	if info == nil || info.State == nil || info.State.Status != "running" || info.Config == nil {
+		return nil
+	}
+	if info.Config.Labels["alcorops.managed"] != "true" {
+		return []string{"legacy-container"}
+	}
+	return managedConfigDrifts(inst, info)
+}
+
+func stoppedContainerDrifted(inst *InstanceSpec, info *types.ContainerJSON) bool {
+	if info == nil || info.State == nil || info.State.Status == "running" {
+		return false
+	}
+	return len(managedConfigDrifts(inst, info)) > 0
 }
 
 func portInUse(portStr string) bool {
@@ -718,7 +735,13 @@ func (m *Manager) Start(ctx context.Context, appID, instID string, req protocol.
 	if err != nil {
 		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 	}
-	if _, err := m.runCompose(ctx, inst, extraEnv, "up", "-d", "--no-recreate", "--pull", "never"); err != nil {
+	upArgs := []string{"up", "-d", "--no-recreate", "--pull", "never"}
+	if m.Docker != nil {
+		if info, exists, _ := m.Docker.InspectOne(ctx, inst.PrimaryContainer()); exists && stoppedContainerDrifted(inst, &info) {
+			upArgs = []string{"up", "-d", "--force-recreate", "--remove-orphans", "--pull", "never"}
+		}
+	}
+	if _, err := m.runCompose(ctx, inst, extraEnv, upArgs...); err != nil {
 		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 	}
 	if !req.NoWait {
@@ -739,22 +762,32 @@ func (m *Manager) Stop(ctx context.Context, appID, instID string, req protocol.A
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
-	// Safety check: never stop an unmanaged legacy container by mistake
+	// Safety check: never stop or kill an unmanaged legacy container by mistake
 	if m.Docker != nil {
-		if info, exists, _ := m.Docker.InspectOne(ctx, inst.PrimaryContainer()); exists {
-			if info.Config == nil || info.Config.Labels == nil || info.Config.Labels["alcorops.managed"] != "true" {
-				return protocol.ActionResponse{}, fmt.Errorf("refusing to stop unmanaged legacy container %s", inst.PrimaryContainer())
+		for _, cname := range inst.ContainerNames() {
+			if info, exists, _ := m.Docker.InspectOne(ctx, cname); exists {
+				if info.Config == nil || info.Config.Labels == nil || info.Config.Labels["alcorops.managed"] != "true" {
+					return protocol.ActionResponse{}, fmt.Errorf("refusing to stop unmanaged legacy container %s", cname)
+				}
 			}
 		}
 	}
 	sub := []string{"stop"}
-	if req.Remove {
+	actionWord := "stopped"
+	if req.Force {
+		actionWord = "force stopped"
+		if req.Remove {
+			sub = []string{"down", "-t", "1", "--remove-orphans"}
+		} else {
+			sub = []string{"kill"}
+		}
+	} else if req.Remove {
 		sub = []string{"down", "--remove-orphans"}
 	}
 	if _, err := m.runCompose(ctx, inst, nil, sub...); err != nil {
 		return protocol.ActionResponse{}, err
 	}
-	return protocol.ActionResponse{OK: true, Message: fmt.Sprintf("stopped %s", inst.Ref())}, nil
+	return protocol.ActionResponse{OK: true, Message: fmt.Sprintf("%s %s", actionWord, inst.Ref())}, nil
 }
 
 func (m *Manager) Restart(ctx context.Context, appID, instID string, req protocol.ActionRequest) (protocol.ActionResponse, error) {

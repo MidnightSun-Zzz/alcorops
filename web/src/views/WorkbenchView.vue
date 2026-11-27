@@ -164,6 +164,7 @@ function openConfirmAction(payload: {
   app?: AppSummary
   instance?: InstanceSummary
   action: InstanceActionType
+  force?: boolean
 }) {
   const nodeId = payload.target?.nodeId ?? payload.nodeId ?? ''
   const app = payload.target?.app ?? payload.app
@@ -190,19 +191,28 @@ function openConfirmAction(payload: {
   }
 
   const isStop = payload.action === 'stop'
+  const isForceStop = isStop && Boolean(payload.force)
   confirmState.value = {
     open: true,
-    title: isStop ? `停止 ${instance.ref}？` : `重建 ${instance.ref}？`,
-    message: isStop
-      ? `停止后节点 ${nodeId} 上的该实例将退出并释放加速卡显存（不会移除服务配置，可随时重新启动）。`
-      : `将基于最新 .env 与 compose.yaml 执行强制重建（--pull never），期间推理服务会短暂中断。`,
-    confirmText: isStop ? '停止实例' : '确认重建',
+    title: isForceStop ? `强制停止 ${instance.ref}？` : isStop ? `停止 ${instance.ref}？` : `重建 ${instance.ref}？`,
+    message: isForceStop
+      ? `将立即对节点 ${nodeId} 上的该容器发送 SIGKILL（docker compose kill）强制终止并秒级释放加速卡显存，不会等待优雅退出超时。`
+      : isStop
+        ? `停止后节点 ${nodeId} 上的该实例将退出并释放加速卡显存（不会移除服务配置；若模型加载期优雅停止耗时较长，可改用「强制停止」）。`
+        : `将基于最新 .env 与 compose.yaml 执行强制重建（--pull never），期间推理服务会短暂中断。`,
+    confirmText: isForceStop ? '确认强制停止' : isStop ? '停止实例' : '确认重建',
     danger: isStop,
     busy: false,
     onConfirm: async () => {
       confirmState.value.busy = true
       try {
-        await cluster.triggerInstanceAction(nodeId, app.id, instance.instance_id, payload.action)
+        await cluster.triggerInstanceAction(
+          nodeId,
+          app.id,
+          instance.instance_id,
+          payload.action,
+          isForceStop ? { force: true } : {},
+        )
         confirmState.value.open = false
       } finally {
         confirmState.value.busy = false

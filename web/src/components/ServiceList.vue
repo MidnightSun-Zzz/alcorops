@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Layers,
+  OctagonX,
   Play,
   Plus,
   RotateCw,
@@ -31,7 +32,7 @@ const emit = defineEmits<{
   openDrawer: [target: InstanceTarget]
   openConfig: [target: InstanceTarget]
   openAddInstance: [payload: { nodeId: string; app: AppSummary }]
-  confirmAction: [payload: { target: InstanceTarget; action: InstanceActionType }]
+  confirmAction: [payload: { target: InstanceTarget; action: InstanceActionType; force?: boolean }]
   confirmDeleteInstance: [target: InstanceTarget]
 }>()
 
@@ -169,9 +170,13 @@ function resetFilters() {
   searchQuery.value = ''
 }
 
-function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary, action: InstanceActionType) {
+function isStoppedStatus(status: string): boolean {
+  return status === 'exited' || status === 'not-created' || status === 'stopped'
+}
+
+function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary, action: InstanceActionType, force = false) {
   if (action === 'start' || action === 'stop' || action === 'recreate') {
-    emit('confirmAction', { target: { nodeId, app, instance }, action })
+    emit('confirmAction', { target: { nodeId, app, instance }, action, force })
     return
   }
   void cluster.triggerInstanceAction(nodeId, app.id, instance.instance_id, action)
@@ -441,7 +446,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     </button>
 
                     <button
-                      v-if="inst.status !== 'running'"
+                      v-if="isStoppedStatus(inst.status)"
                       type="button"
                       class="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1d72d3] disabled:opacity-45"
                       :disabled="Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
@@ -464,12 +469,22 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                       <button
                         type="button"
                         class="inline-flex h-8 items-center gap-1 rounded-lg border border-red-500/35 px-2.5 text-xs font-medium text-red-400 transition-colors hover:border-red-500/70 hover:bg-red-500/12 disabled:opacity-40"
-                        :disabled="!inst.managed || Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
-                        :title="inst.managed ? '停止服务' : '老业务 legacy 容器受保护，禁止直接停止'"
-                        @click="handleAction(group.nodeId, group.app, inst, 'stop')"
+                        :disabled="!inst.managed || cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)?.action === 'stop'"
+                        :title="inst.managed ? '优雅停止服务 (docker compose stop)' : '老业务 legacy 容器受保护，禁止直接停止'"
+                        @click="handleAction(group.nodeId, group.app, inst, 'stop', false)"
                       >
                         <Square :size="12" />
                         <span>停止</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-flex h-8 items-center gap-1 rounded-lg border border-red-500/55 bg-red-500/15 px-2.5 text-xs font-semibold text-red-300 transition-colors hover:border-red-400 hover:bg-red-500/25 disabled:opacity-40"
+                        :disabled="!inst.managed"
+                        :title="inst.managed ? '立即发送 SIGKILL 强制终止容器并释放显存' : '老业务 legacy 容器受保护，禁止直接停止'"
+                        @click="handleAction(group.nodeId, group.app, inst, 'stop', true)"
+                      >
+                        <OctagonX :size="12" />
+                        <span>强停</span>
                       </button>
                     </template>
                   </template>

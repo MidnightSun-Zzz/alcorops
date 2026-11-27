@@ -5,6 +5,7 @@ import {
   Copy,
   History,
   Layers,
+  OctagonX,
   Play,
   Plus,
   RotateCcw,
@@ -34,7 +35,7 @@ const emit = defineEmits<{
   close: []
   openConfig: [payload: { nodeId: string; app: AppSummary; instance: InstanceSummary }]
   openAddInstance: [payload: { nodeId: string; app: AppSummary }]
-  confirmAction: [payload: { nodeId: string; app: AppSummary; instance: InstanceSummary; action: InstanceActionType }]
+  confirmAction: [payload: { nodeId: string; app: AppSummary; instance: InstanceSummary; action: InstanceActionType; force?: boolean }]
 }>()
 
 const auth = useAuthStore()
@@ -119,10 +120,15 @@ async function executeRollback() {
   }
 }
 
-function handleAction(action: InstanceActionType) {
+const isStopped = computed(() => {
+  const st = instance.value?.status
+  return st === 'exited' || st === 'not-created' || st === 'stopped'
+})
+
+function handleAction(action: InstanceActionType, force = false) {
   if (!app.value || !instance.value) return
   if (action === 'start' || action === 'stop' || action === 'recreate') {
-    emit('confirmAction', { nodeId: props.nodeId, app: app.value, instance: instance.value, action })
+    emit('confirmAction', { nodeId: props.nodeId, app: app.value, instance: instance.value, action, force })
     return
   }
   void cluster.triggerInstanceAction(props.nodeId, app.value.id, instance.value.instance_id, action)
@@ -285,7 +291,7 @@ onBeforeUnmount(() => {
               </button>
 
               <button
-                v-if="instance.status !== 'running'"
+                v-if="isStopped"
                 type="button"
                 class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3 text-xs font-semibold text-white hover:bg-[#1d72d3]"
                 @click="handleAction('start')"
@@ -316,10 +322,20 @@ onBeforeUnmount(() => {
                   type="button"
                   class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/40 px-3 text-xs font-medium text-red-400 hover:bg-red-500/12 disabled:opacity-40"
                   :disabled="!instance.managed"
-                  @click="handleAction('stop')"
+                  @click="handleAction('stop', false)"
                 >
                   <Square :size="12" />
                   <span>停止实例</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/55 bg-red-500/15 px-3 text-xs font-semibold text-red-300 hover:bg-red-500/25 disabled:opacity-40"
+                  :disabled="!instance.managed"
+                  :title="instance.managed ? '立即发送 SIGKILL 强制终止容器并释放显存' : '老业务 legacy 容器受保护，禁止直接停止'"
+                  @click="handleAction('stop', true)"
+                >
+                  <OctagonX :size="13" />
+                  <span>强制停止</span>
                 </button>
               </template>
             </div>

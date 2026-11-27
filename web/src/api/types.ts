@@ -205,6 +205,7 @@ export interface ActionRequest {
   snapshot?: boolean
   no_wait?: boolean
   stop_conflicts?: boolean
+  force?: boolean
 }
 
 export interface ActionResponse {
