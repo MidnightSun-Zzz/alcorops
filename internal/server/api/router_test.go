@@ -249,3 +249,160 @@ func TestSPAFallbackAndAPI404(t *testing.T) {
 		t.Fatalf("GET /healthz status=%d ct=%q", hzResp.StatusCode, hzResp.Header.Get("Content-Type"))
 	}
 }
+
+func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "phase3.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser("op1", "op-pass-123", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser("view1", "view-pass-123", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginAs := func(user, pass string) string {
+		resp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+			strings.NewReader(`{"username":"`+user+`","password":"`+pass+`"}`))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("login %s failed: resp=%v err=%v", user, resp, err)
+		}
+		var doc struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&doc)
+		_ = resp.Body.Close()
+		return doc.Token
+	}
+
+	adminTok := loginAs("admin", "admin-pass-123")
+	opTok := loginAs("op1", "op-pass-123")
+	viewTok := loginAs("view1", "view-pass-123")
+
+	doReq := func(tok, method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Register node and attach mock agent
+	cnResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes", `{"id":"scgpu","ssh_host":"127.0.0.1"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "scgpu")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatalf("agent dial failed: %v", err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("/agent/v1/apps/bge-m3/settings", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(protocol.UpdateAppSettingsResponse{
+			OK:            true,
+			AppID:         "bge-m3",
+			MultiInstance: true,
+			Name:          "BGE-M3",
+			Message:       "updated",
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true, Message: "deployed"})
+	})
+	go func() { _ = http.Serve(agentSess, agentMux) }()
+
+	// Wait briefly until hub marks node online
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("scgpu") {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 1. Viewer cannot PATCH settings -> 403
+	vSetResp := doReq(viewTok, http.MethodPatch, "/api/v1/nodes/scgpu/apps/bge-m3/settings", `{"multi_instance":true}`)
+	_ = vSetResp.Body.Close()
+	if vSetResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected viewer PATCH settings 403, got %d", vSetResp.StatusCode)
+	}
+
+	// 2. Operator can PATCH settings -> 200
+	oSetResp := doReq(opTok, http.MethodPatch, "/api/v1/nodes/scgpu/apps/bge-m3/settings", `{"multi_instance":true}`)
+	var setOut protocol.UpdateAppSettingsResponse
+	_ = json.NewDecoder(oSetResp.Body).Decode(&setOut)
+	_ = oSetResp.Body.Close()
+	if oSetResp.StatusCode != http.StatusOK || !setOut.MultiInstance {
+		t.Fatalf("expected operator PATCH settings 200, got %d (%+v)", oSetResp.StatusCode, setOut)
+	}
+
+	// 3. Operator cannot POST bootstrap -> 403
+	oBootResp := doReq(opTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"auth_method":"password","password":"x"}`)
+	_ = oBootResp.Body.Close()
+	if oBootResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected operator POST bootstrap 403, got %d", oBootResp.StatusCode)
+	}
+
+	// 4. Admin POST bootstrap with invalid params -> 400
+	aBootResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"auth_method":"password","password":"","server_ws_url":"ws://127.0.0.1:8080/api/v1/agent/connect","rotate_token":true}`)
+	_ = aBootResp.Body.Close()
+	if aBootResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected admin invalid bootstrap 400, got %d", aBootResp.StatusCode)
+	}
+
+	// 5. Operator POST deploy -> 201 + audit log
+	depResp := doReq(opTok, http.MethodPost, "/api/v1/nodes/scgpu/apps", `{"app_id":"demo-llm","app_name":"Demo","template_id":"vllm-dcu","service_yaml":"id: demo-llm","compose_yaml":"services: {}","env":{"SVC_PORT":"8000"}}`)
+	_ = depResp.Body.Close()
+	if depResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected operator deploy 201, got %d", depResp.StatusCode)
+	}
+
+	logs, err := st.ListAuditLogs(20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSettings, foundDeploy := false, false
+	for _, l := range logs {
+		if l.Action == "app.settings.update" && l.TargetID == "scgpu/bge-m3" {
+			foundSettings = true
+		}
+		if l.Action == "app.deploy" && l.TargetID == "scgpu/demo-llm" {
+			foundDeploy = true
+		}
+	}
+	if !foundSettings || !foundDeploy {
+		t.Fatalf("missing expected audit logs (settings=%v deploy=%v)", foundSettings, foundDeploy)
+	}
+}

@@ -28,3 +28,11 @@ func TemplatesFS() fs.FS {
 func BuildSkillZip() ([]byte, error) {
 	return alcorops.BuildSkillZip()
 }
+
+func AgentServiceUnit() []byte {
+	return alcorops.AgentServiceUnit
+}
+
+func AgentInstallScript() []byte {
+	return alcorops.AgentInstallScript
+}

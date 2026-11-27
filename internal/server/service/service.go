@@ -23,8 +23,9 @@ import (
 )
 
 type Service struct {
-	Store *store.Store
-	Hub   *hub.Hub
+	Store           *store.Store
+	Hub             *hub.Hub
+	AgentBinaryPath string
 }
 
 func New(st *store.Store, h *hub.Hub) *Service {

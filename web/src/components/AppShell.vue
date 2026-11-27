@@ -7,6 +7,7 @@ import {
   Download,
   LogOut,
   RefreshCw,
+  Rocket,
   Server,
   ShieldCheck,
   Users,
@@ -132,6 +133,20 @@ function handleRefresh() {
           <span class="mono rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
             {{ cluster.totalInstances }}
           </span>
+        </RouterLink>
+
+        <RouterLink
+          v-if="auth.canOperate"
+          to="/deploy"
+          class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
+          :class="
+            route.name === 'deploy'
+              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
+          "
+        >
+          <Rocket :size="16" class="shrink-0" />
+          <span class="flex-1">部署新模型</span>
         </RouterLink>
 
         <RouterLink

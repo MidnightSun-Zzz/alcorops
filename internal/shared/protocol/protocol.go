@@ -86,9 +86,17 @@ type HeartbeatPayload struct {
 	Apps         []AppSummary     `json:"apps"`
 }
 
+type ConflictInstance struct {
+	AppID         string `json:"app_id,omitempty"`
+	InstanceID    string `json:"instance_id,omitempty"`
+	ContainerName string `json:"container_name"`
+	Managed       bool   `json:"managed"`
+}
+
 type CardConflict struct {
-	CardIndex  int      `json:"card_index"`
-	Containers []string `json:"containers"`
+	CardIndex  int                `json:"card_index"`
+	Containers []string           `json:"containers"`
+	Details    []ConflictInstance `json:"details,omitempty"`
 }
 
 type ActionRequest struct {
@@ -99,10 +107,11 @@ type ActionRequest struct {
 }
 
 type ActionResponse struct {
-	OK          bool           `json:"ok"`
-	Message     string         `json:"message"`
-	SnapshotTag string         `json:"snapshot_tag,omitempty"`
-	Conflicts   []CardConflict `json:"conflicts,omitempty"`
+	OK               bool           `json:"ok"`
+	Message          string         `json:"message"`
+	SnapshotTag      string         `json:"snapshot_tag,omitempty"`
+	Conflicts        []CardConflict `json:"conflicts,omitempty"`
+	StoppedConflicts []string       `json:"stopped_conflicts,omitempty"`
 }
 
 type UpdateConfigRequest struct {
@@ -171,17 +180,55 @@ type TemplateInfo struct {
 }
 
 type DeployAppRequest struct {
-	AppID       string            `json:"app_id"`
-	AppName     string            `json:"app_name"`
-	TemplateID  string            `json:"template_id,omitempty"`
-	ServiceYAML string            `json:"service_yaml"`
-	ComposeYAML string            `json:"compose_yaml"`
-	Env         map[string]string `json:"env"`
-	Start       bool              `json:"start,omitempty"`
-	NoWait      bool              `json:"no_wait,omitempty"`
+	AppID         string              `json:"app_id"`
+	AppName       string              `json:"app_name"`
+	TemplateID    string              `json:"template_id,omitempty"`
+	ServiceYAML   string              `json:"service_yaml"`
+	ComposeYAML   string              `json:"compose_yaml"`
+	Env           map[string]string   `json:"env"`
+	Instances     []map[string]string `json:"instances,omitempty"`
+	Start         bool                `json:"start,omitempty"`
+	NoWait        bool                `json:"no_wait,omitempty"`
+	StopConflicts bool                `json:"stop_conflicts,omitempty"`
 }
 
 type ValidationResult struct {
 	Valid  bool     `json:"valid"`
 	Errors []string `json:"errors,omitempty"`
+}
+
+type UpdateAppSettingsRequest struct {
+	MultiInstance *bool   `json:"multi_instance,omitempty"`
+	Name          *string `json:"name,omitempty"`
+}
+
+type UpdateAppSettingsResponse struct {
+	OK            bool   `json:"ok"`
+	AppID         string `json:"app_id"`
+	MultiInstance bool   `json:"multi_instance"`
+	Name          string `json:"name"`
+	Message       string `json:"message"`
+}
+
+type BootstrapNodeRequest struct {
+	SSHHost     string `json:"ssh_host,omitempty"`
+	SSHPort     int    `json:"ssh_port,omitempty"`
+	SSHUser     string `json:"ssh_user,omitempty"`
+	AuthMethod  string `json:"auth_method"` // "key" | "password"
+	PrivateKey  string `json:"private_key,omitempty"`
+	Passphrase  string `json:"passphrase,omitempty"`
+	Password    string `json:"password,omitempty"`
+	ServerWSURL string `json:"server_ws_url"`
+	AgentToken  string `json:"agent_token,omitempty"`
+	RotateToken bool   `json:"rotate_token,omitempty"`
+	AppsRoot    string `json:"apps_root,omitempty"`
+	ModelsRoot  string `json:"models_root,omitempty"`
+	UseSudo     bool   `json:"use_sudo,omitempty"`
+}
+
+type BootstrapStep struct {
+	Name   string `json:"name"`
+	Label  string `json:"label"`
+	Status string `json:"status"` // pending | running | done | failed
+	Detail string `json:"detail,omitempty"`
 }

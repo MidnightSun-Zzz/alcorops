@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types"
+	"gopkg.in/yaml.v3"
 
 	"github.com/alcorops/alcorops/internal/agent/accel"
 	agentdocker "github.com/alcorops/alcorops/internal/agent/docker"
@@ -483,48 +484,166 @@ func (m *Manager) validateSpec(ctx context.Context, inst *InstanceSpec) protocol
 	return protocol.ValidationResult{Valid: len(errs) == 0, Errors: errs}
 }
 
-func (m *Manager) detectCardConflicts(ctx context.Context, inst *InstanceSpec) ([]protocol.CardConflict, error) {
-	wantCards := manifest.ParseDeviceList(inst.Devices())
-	if len(wantCards) == 0 || m.Docker == nil {
-		return nil, nil
+type managedInstanceRef struct {
+	AppID         string
+	InstanceID    string
+	ContainerName string
+}
+
+func classifyCardConflicts(
+	wantCards []int,
+	myNames map[string]bool,
+	containers map[string]types.ContainerJSON,
+) ([]protocol.CardConflict, []string, []managedInstanceRef) {
+	if len(wantCards) == 0 || len(containers) == 0 {
+		return nil, nil, nil
 	}
 	wantSet := make(map[int]bool, len(wantCards))
 	for _, c := range wantCards {
 		wantSet[c] = true
 	}
-	myNames := make(map[string]bool)
-	for _, n := range inst.ContainerNames() {
-		myNames[n] = true
-	}
-	containers, err := m.Docker.InspectAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	busy := make(map[int][]string)
+
+	busyNames := make(map[int][]string)
+	busyDetails := make(map[int][]protocol.ConflictInstance)
+	legacySet := make(map[string]bool)
+	var managedTargets []managedInstanceRef
+	seenManaged := make(map[string]bool)
+
 	for cname, info := range containers {
 		if myNames[cname] || info.State == nil || info.State.Status != "running" {
 			continue
 		}
+		var matchedCards []int
 		for _, cidx := range agentdocker.ContainerDevices(info) {
 			if wantSet[cidx] {
-				busy[cidx] = append(busy[cidx], cname)
+				matchedCards = append(matchedCards, cidx)
 			}
 		}
+		if len(matchedCards) == 0 {
+			continue
+		}
+
+		var labels map[string]string
+		if info.Config != nil {
+			labels = info.Config.Labels
+		}
+		isManaged := labels != nil && labels["alcorops.managed"] == "true"
+		cAppID := ""
+		cInstID := ""
+		if labels != nil {
+			cAppID = strings.TrimSpace(labels["alcorops.app.id"])
+			cInstID = strings.TrimSpace(labels["alcorops.instance.id"])
+		}
+		if !isManaged {
+			legacySet[cname] = true
+		} else if !seenManaged[cname] {
+			seenManaged[cname] = true
+			managedTargets = append(managedTargets, managedInstanceRef{
+				AppID:         cAppID,
+				InstanceID:    cInstID,
+				ContainerName: cname,
+			})
+		}
+
+		detail := protocol.ConflictInstance{
+			AppID:         cAppID,
+			InstanceID:    cInstID,
+			ContainerName: cname,
+			Managed:       isManaged,
+		}
+		for _, cidx := range matchedCards {
+			busyNames[cidx] = append(busyNames[cidx], cname)
+			busyDetails[cidx] = append(busyDetails[cidx], detail)
+		}
 	}
-	if len(busy) == 0 {
-		return nil, nil
+
+	if len(busyNames) == 0 {
+		return nil, nil, nil
 	}
-	indices := make([]int, 0, len(busy))
-	for k := range busy {
+	indices := make([]int, 0, len(busyNames))
+	for k := range busyNames {
 		indices = append(indices, k)
 	}
 	sort.Ints(indices)
-	out := make([]protocol.CardConflict, 0, len(indices))
+
+	conflicts := make([]protocol.CardConflict, 0, len(indices))
 	for _, idx := range indices {
-		sort.Strings(busy[idx])
-		out = append(out, protocol.CardConflict{CardIndex: idx, Containers: busy[idx]})
+		names := busyNames[idx]
+		sort.Strings(names)
+		details := busyDetails[idx]
+		sort.Slice(details, func(i, j int) bool {
+			return details[i].ContainerName < details[j].ContainerName
+		})
+		conflicts = append(conflicts, protocol.CardConflict{
+			CardIndex:  idx,
+			Containers: names,
+			Details:    details,
+		})
 	}
-	return out, nil
+
+	var legacyNames []string
+	for name := range legacySet {
+		legacyNames = append(legacyNames, name)
+	}
+	sort.Strings(legacyNames)
+	sort.Slice(managedTargets, func(i, j int) bool {
+		return managedTargets[i].ContainerName < managedTargets[j].ContainerName
+	})
+	return conflicts, legacyNames, managedTargets
+}
+
+func resolveCardConflicts(
+	ctx context.Context,
+	inst *InstanceSpec,
+	stopConflicts bool,
+	inspectFn func(context.Context) (map[string]types.ContainerJSON, error),
+	stopFn func(context.Context, string, string, protocol.ActionRequest) (protocol.ActionResponse, error),
+) ([]protocol.CardConflict, []string, error) {
+	wantCards := manifest.ParseDeviceList(inst.Devices())
+	if len(wantCards) == 0 || inspectFn == nil {
+		return nil, nil, nil
+	}
+	myNames := make(map[string]bool)
+	for _, n := range inst.ContainerNames() {
+		myNames[n] = true
+	}
+	containers, err := inspectFn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	conflicts, legacyNames, managedTargets := classifyCardConflicts(wantCards, myNames, containers)
+	if len(conflicts) == 0 || !stopConflicts {
+		return conflicts, nil, nil
+	}
+	if len(legacyNames) > 0 {
+		return conflicts, nil, fmt.Errorf("refusing to stop unmanaged legacy container(s): %s", strings.Join(legacyNames, ", "))
+	}
+
+	var stopped []string
+	stoppedRefs := make(map[string]bool)
+	for _, target := range managedTargets {
+		if target.AppID == "" || target.InstanceID == "" {
+			return conflicts, stopped, fmt.Errorf("managed container %s missing alcorops.app.id or alcorops.instance.id label", target.ContainerName)
+		}
+		ref := target.AppID + "#" + target.InstanceID
+		if stoppedRefs[ref] {
+			continue
+		}
+		if _, err := stopFn(ctx, target.AppID, target.InstanceID, protocol.ActionRequest{}); err != nil {
+			return conflicts, stopped, fmt.Errorf("stop conflicting instance %s: %w", ref, err)
+		}
+		stoppedRefs[ref] = true
+		stopped = append(stopped, ref)
+	}
+	return conflicts, stopped, nil
+}
+
+func (m *Manager) detectCardConflicts(ctx context.Context, inst *InstanceSpec) ([]protocol.CardConflict, error) {
+	if m.Docker == nil {
+		return nil, nil
+	}
+	conflicts, _, err := resolveCardConflicts(ctx, inst, false, m.Docker.InspectAll, m.Stop)
+	return conflicts, err
 }
 
 func (m *Manager) waitHealthy(ctx context.Context, inst *InstanceSpec) error {
@@ -587,23 +706,31 @@ func (m *Manager) Start(ctx context.Context, appID, instID string, req protocol.
 		}
 	}
 
-	conflicts, _ := m.detectCardConflicts(ctx, inst)
+	var inspectFn func(context.Context) (map[string]types.ContainerJSON, error)
+	if m.Docker != nil {
+		inspectFn = m.Docker.InspectAll
+	}
+	conflicts, stoppedConflicts, err := resolveCardConflicts(ctx, inst, req.StopConflicts, inspectFn, m.Stop)
+	if err != nil {
+		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
+	}
 	extraEnv, err := m.loadPreStartHook(ctx, inst)
 	if err != nil {
-		return protocol.ActionResponse{}, err
+		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 	}
 	if _, err := m.runCompose(ctx, inst, extraEnv, "up", "-d", "--no-recreate", "--pull", "never"); err != nil {
-		return protocol.ActionResponse{Conflicts: conflicts}, err
+		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 	}
 	if !req.NoWait {
 		if err := m.waitHealthy(ctx, inst); err != nil {
-			return protocol.ActionResponse{Conflicts: conflicts}, err
+			return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 		}
 	}
 	return protocol.ActionResponse{
-		OK:        true,
-		Message:   fmt.Sprintf("started %s", inst.Ref()),
-		Conflicts: conflicts,
+		OK:               true,
+		Message:          fmt.Sprintf("started %s", inst.Ref()),
+		Conflicts:        conflicts,
+		StoppedConflicts: stoppedConflicts,
 	}, nil
 }
 
@@ -1026,6 +1153,165 @@ func (m *Manager) Rollback(ctx context.Context, appID string, req protocol.Rollb
 	}, nil
 }
 
+func validateComposeForMultiInstance(composeBytes []byte, portEnv string) error {
+	text := string(composeBytes)
+	if portEnv == "" {
+		portEnv = "SVC_PORT"
+	}
+	if !strings.Contains(text, "${COMPOSE_PROJECT_NAME") && !strings.Contains(text, "$COMPOSE_PROJECT_NAME") {
+		return fmt.Errorf("compose.yaml must parameterize ${COMPOSE_PROJECT_NAME} before enabling multi_instance")
+	}
+	if !strings.Contains(text, "${"+portEnv) && !strings.Contains(text, "$"+portEnv) {
+		return fmt.Errorf("compose.yaml must parameterize ${%s} before enabling multi_instance", portEnv)
+	}
+	for _, rawLine := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "container_name:") && !strings.Contains(trimmed, "COMPOSE_PROJECT_NAME") {
+			return fmt.Errorf("compose.yaml contains hardcoded container_name (%s) without COMPOSE_PROJECT_NAME", trimmed)
+		}
+	}
+	return nil
+}
+
+func updateServiceYAMLNode(raw []byte, req protocol.UpdateAppSettingsRequest) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("parse service.yaml AST: %w", err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("service.yaml root must be a YAML mapping")
+	}
+	root := doc.Content[0]
+
+	setField := func(key, tag, value, afterKey string) {
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == key {
+				root.Content[i+1].Kind = yaml.ScalarNode
+				root.Content[i+1].Tag = tag
+				root.Content[i+1].Value = value
+				if tag == "!!bool" {
+					root.Content[i+1].Style = 0
+				}
+				return
+			}
+		}
+		kNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}
+		vNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
+		if afterKey != "" {
+			for i := 0; i+1 < len(root.Content); i += 2 {
+				if root.Content[i].Value == afterKey {
+					pos := i + 2
+					rest := append([]*yaml.Node{kNode, vNode}, root.Content[pos:]...)
+					root.Content = append(root.Content[:pos], rest...)
+					return
+				}
+			}
+		}
+		root.Content = append(root.Content, kNode, vNode)
+	}
+
+	if req.MultiInstance != nil {
+		val := "false"
+		if *req.MultiInstance {
+			val = "true"
+		}
+		setField("multi_instance", "!!bool", val, "topology")
+	}
+	if req.Name != nil {
+		trimmed := strings.TrimSpace(*req.Name)
+		if trimmed == "" {
+			return nil, fmt.Errorf("app name cannot be empty")
+		}
+		setField("name", "!!str", trimmed, "id")
+	}
+
+	var buf strings.Builder
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return nil, fmt.Errorf("encode service.yaml AST: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return []byte(buf.String()), nil
+}
+
+func (m *Manager) UpdateAppSettings(_ context.Context, appID string, req protocol.UpdateAppSettingsRequest) (protocol.UpdateAppSettingsResponse, error) {
+	if err := manifest.ValidateAppID(appID); err != nil {
+		return protocol.UpdateAppSettingsResponse{}, err
+	}
+	if req.MultiInstance == nil && req.Name == nil {
+		return protocol.UpdateAppSettingsResponse{}, fmt.Errorf("multi_instance or name must be provided")
+	}
+	appDir := filepath.Join(m.AppsRoot, appID)
+	servicePath := filepath.Join(appDir, "service.yaml")
+	rawService, err := os.ReadFile(servicePath)
+	if err != nil {
+		return protocol.UpdateAppSettingsResponse{}, fmt.Errorf("read service.yaml: %w", err)
+	}
+	sm, err := manifest.ParseServiceYAML(rawService)
+	if err != nil {
+		return protocol.UpdateAppSettingsResponse{}, err
+	}
+	if sm.ID == "" {
+		sm.ID = appID
+	}
+
+	if req.MultiInstance != nil {
+		if *req.MultiInstance {
+			composeBytes, err := os.ReadFile(filepath.Join(appDir, "compose.yaml"))
+			if err != nil {
+				return protocol.UpdateAppSettingsResponse{}, fmt.Errorf("read compose.yaml: %w", err)
+			}
+			if err := validateComposeForMultiInstance(composeBytes, sm.PortEnvKey()); err != nil {
+				return protocol.UpdateAppSettingsResponse{}, err
+			}
+		} else {
+			insts, err := m.loadInstances(appDir, sm)
+			if err != nil {
+				return protocol.UpdateAppSettingsResponse{}, err
+			}
+			if len(insts) > 1 {
+				return protocol.UpdateAppSettingsResponse{}, fmt.Errorf("cannot disable multi_instance while %d instances exist; remove extra instances first", len(insts))
+			}
+		}
+	}
+
+	updatedBytes, err := updateServiceYAMLNode(rawService, req)
+	if err != nil {
+		return protocol.UpdateAppSettingsResponse{}, err
+	}
+	updatedManifest, err := manifest.ParseServiceYAML(updatedBytes)
+	if err != nil {
+		return protocol.UpdateAppSettingsResponse{}, fmt.Errorf("validate updated service.yaml: %w", err)
+	}
+
+	tmpPath := servicePath + ".tmp"
+	if err := os.WriteFile(tmpPath, updatedBytes, 0o644); err != nil {
+		return protocol.UpdateAppSettingsResponse{}, err
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		_ = os.Remove(tmpPath)
+		return protocol.UpdateAppSettingsResponse{}, err
+	}
+	if err := os.Rename(tmpPath, servicePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return protocol.UpdateAppSettingsResponse{}, err
+	}
+
+	return protocol.UpdateAppSettingsResponse{
+		OK:            true,
+		AppID:         appID,
+		MultiInstance: updatedManifest.MultiInstance,
+		Name:          updatedManifest.Name,
+		Message:       fmt.Sprintf("updated settings for %s (multi_instance=%t)", appID, updatedManifest.MultiInstance),
+	}, nil
+}
+
 func (m *Manager) DeployApp(ctx context.Context, req protocol.DeployAppRequest) (protocol.ActionResponse, error) {
 	if err := manifest.ValidateAppID(req.AppID); err != nil {
 		return protocol.ActionResponse{}, err
@@ -1034,48 +1320,120 @@ func (m *Manager) DeployApp(ctx context.Context, req protocol.DeployAppRequest) 
 	if _, err := os.Stat(appDir); err == nil {
 		return protocol.ActionResponse{}, fmt.Errorf("app %q already exists", req.AppID)
 	}
-	if _, err := manifest.ParseServiceYAML([]byte(req.ServiceYAML)); err != nil {
+	sm, err := manifest.ParseServiceYAML([]byte(req.ServiceYAML))
+	if err != nil {
 		return protocol.ActionResponse{}, fmt.Errorf("invalid service.yaml: %w", err)
 	}
 	if strings.TrimSpace(req.ComposeYAML) == "" {
 		return protocol.ActionResponse{}, fmt.Errorf("compose_yaml is required")
 	}
+
+	instEnvs := req.Instances
+	if len(instEnvs) == 0 {
+		instEnvs = []map[string]string{req.Env}
+	}
+	if len(instEnvs) > 1 && !sm.MultiInstance {
+		return protocol.ActionResponse{}, fmt.Errorf("service.yaml must set multi_instance: true when deploying %d instances", len(instEnvs))
+	}
+	if len(instEnvs) > 1 || sm.MultiInstance {
+		if err := validateComposeForMultiInstance([]byte(req.ComposeYAML), sm.PortEnvKey()); err != nil {
+			return protocol.ActionResponse{}, err
+		}
+	}
+
 	if err := os.MkdirAll(filepath.Join(appDir, "instances"), 0o755); err != nil {
 		return protocol.ActionResponse{}, err
 	}
+	deployCommitted := false
+	defer func() {
+		if !deployCommitted {
+			_ = os.RemoveAll(appDir)
+		}
+	}()
+
 	if err := os.WriteFile(filepath.Join(appDir, "service.yaml"), []byte(req.ServiceYAML), 0o644); err != nil {
 		return protocol.ActionResponse{}, err
 	}
 	if err := os.WriteFile(filepath.Join(appDir, "compose.yaml"), []byte(req.ComposeYAML), 0o644); err != nil {
 		return protocol.ActionResponse{}, err
 	}
-	envMap := make(map[string]string, len(req.Env)+2)
-	for k, v := range req.Env {
-		envMap[k] = v
-	}
-	if envMap["COMPOSE_PROJECT_NAME"] == "" {
-		envMap["COMPOSE_PROJECT_NAME"] = req.AppID + "-1"
-	}
-	if envMap["SVC_INSTANCE_ID"] == "" {
-		envMap["SVC_INSTANCE_ID"] = "1"
-	}
-	if envMap["SVC_RESTART_POLICY"] == "" {
-		envMap["SVC_RESTART_POLICY"] = "unless-stopped"
-	}
-	if err := manifest.UpdateEnvFile(filepath.Join(appDir, "instances", "1.env"), envMap); err != nil {
-		return protocol.ActionResponse{}, err
-	}
-	_ = manifest.UpdateEnvFile(filepath.Join(appDir, ".env.example"), manifest.MaskEnv(envMap))
-	_ = os.Chmod(filepath.Join(appDir, ".env.example"), 0o644)
 
-	val := m.ValidateInstance(ctx, req.AppID, "1")
-	if !val.Valid {
-		return protocol.ActionResponse{}, fmt.Errorf("deployed files failed offline validation: %s", strings.Join(val.Errors, "; "))
+	instIDs := make([]string, 0, len(instEnvs))
+	seenIDs := make(map[string]bool, len(instEnvs))
+	for i, srcEnv := range instEnvs {
+		envMap := make(map[string]string, len(srcEnv)+3)
+		for k, v := range srcEnv {
+			envMap[k] = v
+		}
+		instID := strings.TrimSpace(envMap["SVC_INSTANCE_ID"])
+		if instID == "" {
+			instID = strconv.Itoa(i + 1)
+			envMap["SVC_INSTANCE_ID"] = instID
+		}
+		if strings.ContainsAny(instID, "/\\.") {
+			return protocol.ActionResponse{}, fmt.Errorf("invalid instance id %q", instID)
+		}
+		if seenIDs[instID] {
+			return protocol.ActionResponse{}, fmt.Errorf("duplicate instance id %q", instID)
+		}
+		seenIDs[instID] = true
+
+		if envMap["COMPOSE_PROJECT_NAME"] == "" {
+			if len(instEnvs) == 1 && !sm.MultiInstance {
+				envMap["COMPOSE_PROJECT_NAME"] = req.AppID
+			} else {
+				envMap["COMPOSE_PROJECT_NAME"] = req.AppID + "-" + instID
+			}
+		}
+		if envMap["SVC_RESTART_POLICY"] == "" {
+			envMap["SVC_RESTART_POLICY"] = "unless-stopped"
+		}
+		if err := manifest.UpdateEnvFile(filepath.Join(appDir, "instances", instID+".env"), envMap); err != nil {
+			return protocol.ActionResponse{}, err
+		}
+		if i == 0 {
+			_ = manifest.UpdateEnvFile(filepath.Join(appDir, ".env.example"), manifest.MaskEnv(envMap))
+			_ = os.Chmod(filepath.Join(appDir, ".env.example"), 0o644)
+		}
+		instIDs = append(instIDs, instID)
 	}
+
+	for _, instID := range instIDs {
+		val := m.ValidateInstance(ctx, req.AppID, instID)
+		if !val.Valid {
+			return protocol.ActionResponse{}, fmt.Errorf("instance %s failed offline validation: %s", instID, strings.Join(val.Errors, "; "))
+		}
+	}
+	deployCommitted = true
+
 	if req.Start {
-		return m.Start(ctx, req.AppID, "1", protocol.ActionRequest{NoWait: req.NoWait})
+		var allConflicts []protocol.CardConflict
+		var allStopped []string
+		for _, instID := range instIDs {
+			actResp, err := m.Start(ctx, req.AppID, instID, protocol.ActionRequest{
+				NoWait:        req.NoWait,
+				StopConflicts: req.StopConflicts,
+			})
+			allConflicts = append(allConflicts, actResp.Conflicts...)
+			allStopped = append(allStopped, actResp.StoppedConflicts...)
+			if err != nil {
+				return protocol.ActionResponse{
+					Conflicts:        allConflicts,
+					StoppedConflicts: allStopped,
+				}, err
+			}
+		}
+		return protocol.ActionResponse{
+			OK:               true,
+			Message:          fmt.Sprintf("deployed and started %s (%d instance(s))", req.AppID, len(instIDs)),
+			Conflicts:        allConflicts,
+			StoppedConflicts: allStopped,
+		}, nil
 	}
-	return protocol.ActionResponse{OK: true, Message: fmt.Sprintf("deployed %s (validated offline)", req.AppID)}, nil
+	return protocol.ActionResponse{
+		OK:      true,
+		Message: fmt.Sprintf("deployed %s (%d instance(s), validated offline)", req.AppID, len(instIDs)),
+	}, nil
 }
 
 func (m *Manager) ListModels() ([]protocol.ModelDirInfo, error) {

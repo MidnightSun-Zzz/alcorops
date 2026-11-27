@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   Copy,
   History,
+  Layers,
   Play,
+  Plus,
   RotateCcw,
   RotateCw,
   Settings2,
@@ -31,6 +33,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   openConfig: [payload: { nodeId: string; app: AppSummary; instance: InstanceSummary }]
+  openAddInstance: [payload: { nodeId: string; app: AppSummary }]
   confirmAction: [payload: { nodeId: string; app: AppSummary; instance: InstanceSummary; action: InstanceActionType }]
 }>()
 
@@ -44,6 +47,8 @@ const revisions = ref<RevisionInfo[]>([])
 const loadingRevisions = ref(false)
 const rollbackTarget = ref<string | null>(null)
 const rollingBack = ref(false)
+const togglingMulti = ref(false)
+const settingsError = ref('')
 
 const liveTarget = computed(() => cluster.findInstance(props.nodeId, props.appId, props.instanceId))
 const app = computed(() => liveTarget.value?.app ?? null)
@@ -116,11 +121,35 @@ async function executeRollback() {
 
 function handleAction(action: InstanceActionType) {
   if (!app.value || !instance.value) return
-  if (action === 'stop' || action === 'recreate') {
+  if (action === 'start' || action === 'stop' || action === 'recreate') {
     emit('confirmAction', { nodeId: props.nodeId, app: app.value, instance: instance.value, action })
     return
   }
   void cluster.triggerInstanceAction(props.nodeId, app.value.id, instance.value.instance_id, action)
+}
+
+async function handleToggleMultiInstance() {
+  if (!app.value || togglingMulti.value) return
+  settingsError.value = ''
+  togglingMulti.value = true
+  const nextVal = !app.value.multi_instance
+  try {
+    const resp = await api.updateAppSettings(props.nodeId, app.value.id, {
+      multi_instance: nextVal,
+    })
+    toast.push(
+      'success',
+      resp.multi_instance ? `已开启 ${app.value.id} 多实例模式` : `已关闭 ${app.value.id} 多实例模式`,
+      resp.multi_instance ? '现已解锁「+ 新增实例」扩容入口' : '',
+    )
+    await cluster.refreshNow(false)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    settingsError.value = msg
+    toast.push('error', '切换多实例模式失败', msg, 6000)
+  } finally {
+    togglingMulti.value = false
+  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -134,6 +163,7 @@ watch(
   ([isOpen]) => {
     if (isOpen) {
       activeTab.value = 'overview'
+      settingsError.value = ''
       window.addEventListener('keydown', onKeydown)
       document.body.style.overflow = 'hidden'
       void fetchRevisions()
@@ -245,6 +275,16 @@ onBeforeUnmount(() => {
               </button>
 
               <button
+                v-if="app.multi_instance"
+                type="button"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1565BF]/45 bg-[#1565BF]/14 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#1565BF]/24"
+                @click="emit('openAddInstance', { nodeId, app })"
+              >
+                <Plus :size="14" />
+                <span>新增实例</span>
+              </button>
+
+              <button
                 v-if="instance.status !== 'running'"
                 type="button"
                 class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3 text-xs font-semibold text-white hover:bg-[#1d72d3]"
@@ -321,6 +361,40 @@ onBeforeUnmount(() => {
               class="rounded-xl border border-amber-500/35 bg-amber-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200/90"
             >
               当前实例运行着平台外启动的 <span class="mono font-semibold">(legacy)</span> 容器，AlcorOps 已自动锁定停止/重建操作，避免意外中断现网业务。
+            </div>
+
+            <!-- Multi-Instance Toggle Card -->
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex items-center gap-2 text-xs font-semibold text-[var(--fg)]">
+                  <Layers :size="14" class="text-[var(--accent-ink)]" />
+                  <span>多实例模式（<span class="mono">service.yaml · multi_instance</span>）</span>
+                  <span
+                    class="mono rounded-full border px-2 py-0.5 text-[10px]"
+                    :class="app.multi_instance ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300' : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]'"
+                  >
+                    {{ app.multi_instance ? '已开启' : '单实例' }}
+                  </span>
+                </div>
+                <p class="text-[11px] text-[var(--muted)]">
+                  开启前自动校验 <span class="mono">compose.yaml</span> 已参数化 <span class="mono">${COMPOSE_PROJECT_NAME}</span> 与端口变量，免 SSH 解锁「+ 新增实例」。
+                </p>
+                <p v-if="settingsError" class="text-[11px] text-red-300">{{ settingsError }}</p>
+              </div>
+              <button
+                v-if="auth.canOperate"
+                type="button"
+                class="h-8 shrink-0 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-50"
+                :class="
+                  app.multi_instance
+                    ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--fg-2)] hover:border-amber-500/50 hover:text-amber-200'
+                    : 'border-[#1565BF]/55 bg-[#1565BF]/18 text-[var(--accent-ink)] hover:bg-[#1565BF]/30'
+                "
+                :disabled="togglingMulti"
+                @click="handleToggleMultiInstance"
+              >
+                {{ togglingMulti ? '更新中…' : app.multi_instance ? '切回单实例' : '开启多实例' }}
+              </button>
             </div>
 
             <!-- Real-time SSE Log Stream -->

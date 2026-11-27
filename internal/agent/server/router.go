@@ -75,6 +75,20 @@ func NewRouter(mgr *apps.Manager) http.Handler {
 		writeJSON(w, http.StatusCreated, resp)
 	})
 
+	r.Patch("/agent/v1/apps/{appID}/settings", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.UpdateAppSettingsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		resp, err := mgr.UpdateAppSettings(r.Context(), chi.URLParam(r, "appID"), req)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
 	r.Get("/agent/v1/apps/{appID}/instances/{instID}/validate", func(w http.ResponseWriter, r *http.Request) {
 		res := mgr.ValidateInstance(r.Context(), chi.URLParam(r, "appID"), chi.URLParam(r, "instID"))
 		writeJSON(w, http.StatusOK, res)

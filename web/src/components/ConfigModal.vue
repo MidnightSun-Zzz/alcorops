@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { AlertCircle, Check, Save, Wrench, X } from 'lucide-vue-next'
+import { AlertCircle, Check, Layers, Save, Wrench, X } from 'lucide-vue-next'
 import * as api from '@/api/client'
 import type { AppSummary, ConfigurableEnv, DockerImageInfo, InstanceSummary } from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
@@ -26,10 +26,15 @@ const form = reactive<Record<string, string>>({})
 const original = reactive<Record<string, string>>({})
 const note = ref('')
 const saving = ref(false)
+const togglingMulti = ref(false)
 const errorMsg = ref('')
 const nodeImages = ref<DockerImageInfo[]>([])
 
 const nodeOverview = computed(() => cluster.nodes.find((n) => n.node.id === props.nodeId) ?? null)
+const liveApp = computed(
+  () => nodeOverview.value?.apps?.find((a) => a.id === props.app?.id) ?? props.app,
+)
+const isMultiInstance = computed(() => Boolean(liveApp.value?.multi_instance))
 const nodeCards = computed(() => nodeOverview.value?.hardware?.cards ?? [])
 const accelType = computed(
   () => props.app?.accelerator?.type || nodeOverview.value?.hardware?.accelerator || nodeOverview.value?.node.accelerator || 'dcu',
@@ -184,6 +189,26 @@ async function submit(andRecreate: boolean) {
     errorMsg.value = err instanceof Error ? err.message : String(err)
   } finally {
     saving.value = false
+  }
+}
+
+async function handleToggleMultiInstance() {
+  if (!props.app || togglingMulti.value) return
+  errorMsg.value = ''
+  togglingMulti.value = true
+  try {
+    const resp = await api.updateAppSettings(props.nodeId, props.app.id, {
+      multi_instance: !isMultiInstance.value,
+    })
+    toast.push(
+      'success',
+      resp.multi_instance ? `已开启 ${props.app.id} 多实例模式` : `已关闭 ${props.app.id} 多实例模式`,
+    )
+    await cluster.refreshNow(false)
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    togglingMulti.value = false
   }
 }
 
@@ -384,6 +409,29 @@ onBeforeUnmount(() => {
                     <span class="text-emerald-300">{{ diff.to }}</span>
                   </div>
                 </div>
+              </div>
+
+              <div class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-3 text-xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="flex items-center gap-1.5 font-medium text-[var(--fg-2)]">
+                    <Layers :size="13" class="text-[var(--accent-ink)]" />
+                    <span>多实例模式</span>
+                  </span>
+                  <span
+                    class="mono rounded-full border px-2 py-0.5 text-[10px]"
+                    :class="isMultiInstance ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300' : 'border-[var(--border)] text-[var(--muted)]'"
+                  >
+                    {{ isMultiInstance ? '已开启' : '单实例' }}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--fg-2)] transition-colors hover:border-[#1565BF]/60 hover:text-[var(--accent-ink)] disabled:opacity-50"
+                  :disabled="togglingMulti || saving"
+                  @click="handleToggleMultiInstance"
+                >
+                  {{ togglingMulti ? '更新中…' : isMultiInstance ? '切回单实例模式' : '开启多实例（解锁 + 新增实例）' }}
+                </button>
               </div>
 
               <div class="mt-auto space-y-1.5 pt-2">

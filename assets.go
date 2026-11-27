@@ -19,6 +19,16 @@ var TemplatesFS embed.FS
 //go:embed all:skills/alcorops-model-deploy
 var SkillFS embed.FS
 
+// AgentServiceUnit embeds the systemd unit template for node agents.
+//
+//go:embed deploy/agent/alcorops-agent.service
+var AgentServiceUnit []byte
+
+// AgentInstallScript embeds the offline install script for node agents.
+//
+//go:embed deploy/agent/install-agent.sh
+var AgentInstallScript []byte
+
 // BuildSkillZip produces a self-contained alcorops-model-deploy.zip archive in memory,
 // bundling skills/alcorops-model-deploy/ together with templates/ under alcorops-model-deploy/templates/.
 func BuildSkillZip() ([]byte, error) {

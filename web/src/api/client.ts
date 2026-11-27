@@ -3,18 +3,25 @@ import type {
   ActionResponse,
   AppSummary,
   AuditLog,
+  BootstrapNodeRequest,
+  BootstrapResponse,
   ClusterOverview,
   CreateInstanceRequest,
+  DeployAppRequest,
   DockerImageInfo,
   InstanceActionType,
   InstanceSummary,
   LogEvent,
   LoginResponse,
+  ModelDirInfo,
   Node,
   NodeOverview,
   RevisionInfo,
   RollbackRequest,
   Task,
+  TemplateInfo,
+  UpdateAppSettingsRequest,
+  UpdateAppSettingsResponse,
   UpdateConfigRequest,
   UpdateConfigResponse,
   User,
@@ -129,6 +136,31 @@ export function listApps(params: { node?: string; status?: string; category?: st
 
 export function listNodeImages(nodeId: string) {
   return apiFetch<DockerImageInfo[]>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/images`)
+}
+
+export function listNodeModels(nodeId: string) {
+  return apiFetch<ModelDirInfo[]>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/models`)
+}
+
+export function listTemplates() {
+  return apiFetch<TemplateInfo[]>('/api/v1/templates')
+}
+
+export function deployApp(nodeId: string, body: DeployAppRequest) {
+  return apiFetch<ActionResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateAppSettings(nodeId: string, appId: string, body: UpdateAppSettingsRequest) {
+  return apiFetch<UpdateAppSettingsResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/settings`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    },
+  )
 }
 
 // --- Instance Actions & Config ---
@@ -277,6 +309,13 @@ export function updateNode(
 export function deleteNode(nodeId: string) {
   return apiFetch<{ ok: boolean }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
     method: 'DELETE',
+  })
+}
+
+export function bootstrapNode(nodeId: string, body: BootstrapNodeRequest) {
+  return apiFetch<BootstrapResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/bootstrap`, {
+    method: 'POST',
+    body: JSON.stringify(body),
   })
 }
 

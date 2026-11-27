@@ -78,6 +78,7 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 			op.Use(RequireRoles("admin", "operator"))
 
 			op.Post("/nodes/{nodeID}/apps", s.handleDeployApp)
+			op.Patch("/nodes/{nodeID}/apps/{appID}/settings", s.handleUpdateAppSettings)
 			op.Post("/nodes/{nodeID}/apps/{appID}/instances/{instID}/{action}", s.handleInstanceAction)
 			op.Patch("/nodes/{nodeID}/apps/{appID}/instances/{instID}/config", s.handleUpdateConfig)
 			op.Post("/nodes/{nodeID}/apps/{appID}/instances", s.handleCreateInstance)
@@ -96,6 +97,7 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 			adm.Post("/nodes", s.handleCreateNode)
 			adm.Patch("/nodes/{nodeID}", s.handleUpdateNode)
 			adm.Delete("/nodes/{nodeID}", s.handleDeleteNode)
+			adm.Post("/nodes/{nodeID}/bootstrap", s.handleBootstrapNode)
 		})
 	})
 
@@ -532,6 +534,16 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	instCount := len(req.Instances)
+	if instCount == 0 {
+		instCount = 1
+	}
+	detailBytes, _ := json.Marshal(map[string]any{
+		"template_id":     req.TemplateID,
+		"start":           req.Start,
+		"instances_count": instCount,
+		"stop_conflicts":  req.StopConflicts,
+	})
 	op := UserFromContext(r.Context())
 	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
 		OperatorID:   op.ID,
@@ -539,9 +551,56 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 		Action:       "app.deploy",
 		TargetType:   "app",
 		TargetID:     nodeID + "/" + req.AppID,
+		DetailJSON:   string(detailBytes),
 		IPAddr:       clientIP(r),
 	})
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	appID := chi.URLParam(r, "appID")
+	var req protocol.UpdateAppSettingsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var resp protocol.UpdateAppSettingsResponse
+	agentPath := fmt.Sprintf("/agent/v1/apps/%s/settings", url.PathEscape(appID))
+	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodPatch, agentPath, req, &resp); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	detailBytes, _ := json.Marshal(req)
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "app.settings.update",
+		TargetType:   "app",
+		TargetID:     nodeID + "/" + appID,
+		DetailJSON:   string(detailBytes),
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleBootstrapNode(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	var req protocol.BootstrapNodeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	task, err := s.Svc.StartBootstrapNode(r.Context(), nodeID, req, UserFromContext(r.Context()), clientIP(r))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"task_id": task.ID,
+		"task":    task,
+	})
 }
 
 func (s *Server) handleInstanceAction(w http.ResponseWriter, r *http.Request) {

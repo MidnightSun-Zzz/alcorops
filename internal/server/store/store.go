@@ -493,6 +493,24 @@ func (s *Store) DeleteNode(nodeID string) error {
 	return err
 }
 
+func (s *Store) RotateNodeToken(nodeID string) (string, error) {
+	rawToken, err := GenerateToken()
+	if err != nil {
+		return "", err
+	}
+	res, err := s.db.Exec(
+		`UPDATE nodes SET agent_token_hash = ?, updated_at = ? WHERE id = ?`,
+		HashToken(rawToken), time.Now().UTC(), nodeID,
+	)
+	if err != nil {
+		return "", err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return "", fmt.Errorf("node %q not found", nodeID)
+	}
+	return rawToken, nil
+}
+
 func scanNode(sc scanner) (*Node, error) {
 	var n Node
 	var lastSeen sql.NullTime
@@ -544,6 +562,17 @@ func (s *Store) FinishTask(id, status, resultJSON, errMsg string) error {
 	_, err := s.db.Exec(
 		`UPDATE tasks SET status=?, result_json=?, error_msg=?, finished_at=? WHERE id=?`,
 		status, resultJSON, errMsg, time.Now().UTC(), id,
+	)
+	return err
+}
+
+func (s *Store) UpdateTaskProgress(id, resultJSON string) error {
+	if resultJSON == "" {
+		resultJSON = "{}"
+	}
+	_, err := s.db.Exec(
+		`UPDATE tasks SET result_json=? WHERE id=?`,
+		resultJSON, id,
 	)
 	return err
 }

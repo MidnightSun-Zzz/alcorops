@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Network } from 'lucide-vue-next'
+import { AlertTriangle, Network, Play, Square, X } from 'lucide-vue-next'
 import * as api from '@/api/client'
 import type { AppSummary, InstanceActionType, InstanceSummary } from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
-import { mibToGiB } from '@/utils/format'
+import { accelDisplay, mibToGiB, parseDeviceIndices } from '@/utils/format'
 import AppShell from '@/components/AppShell.vue'
 import GpuGrid from '@/components/GpuGrid.vue'
 import ServiceList, { type InstanceTarget } from '@/components/ServiceList.vue'
@@ -94,6 +94,70 @@ function openAddInstance(payload: { nodeId: string; app: AppSummary }) {
   addInstOpen.value = true
 }
 
+// Card conflict modal state (start action when cards occupied)
+const conflictState = ref<{
+  open: boolean
+  nodeId: string
+  app: AppSummary | null
+  instance: InstanceSummary | null
+  accel: string
+  conflicts: { index: number; owners: string[]; hasLegacy: boolean }[]
+  hasLegacy: boolean
+  busy: boolean
+}>({
+  open: false,
+  nodeId: '',
+  app: null,
+  instance: null,
+  accel: 'dcu',
+  conflicts: [],
+  hasLegacy: false,
+  busy: false,
+})
+
+function detectInstanceCardConflicts(nodeId: string, instance: InstanceSummary) {
+  const no = cluster.nodes.find((n) => n.node.id === nodeId)
+  const cards = no?.hardware?.cards ?? []
+  const want = parseDeviceIndices(instance.devices)
+  const ownNames = new Set((instance.containers ?? []).map((c) => c.name))
+  const found: { index: number; owners: string[]; hasLegacy: boolean }[] = []
+
+  for (const idx of want) {
+    const card = cards.find((c) => c.index === idx)
+    if (!card?.owners?.length) continue
+    const foreign = card.owners.filter((o) => !ownNames.has(o.replace(/\(legacy\)$/, '')))
+    if (foreign.length > 0) {
+      found.push({
+        index: idx,
+        owners: foreign,
+        hasLegacy: foreign.some((o) => o.endsWith('(legacy)')),
+      })
+    }
+  }
+  return {
+    accel: no?.hardware?.accelerator || no?.node.accelerator || 'dcu',
+    conflicts: found,
+    hasLegacy: found.some((c) => c.hasLegacy),
+  }
+}
+
+async function resolveStartConflict(stopConflicts: boolean) {
+  if (!conflictState.value.app || !conflictState.value.instance) return
+  conflictState.value.busy = true
+  try {
+    await cluster.triggerInstanceAction(
+      conflictState.value.nodeId,
+      conflictState.value.app.id,
+      conflictState.value.instance.instance_id,
+      'start',
+      { stop_conflicts: stopConflicts },
+    )
+    conflictState.value.open = false
+  } finally {
+    conflictState.value.busy = false
+  }
+}
+
 function openConfirmAction(payload: {
   target?: InstanceTarget
   nodeId?: string
@@ -105,6 +169,25 @@ function openConfirmAction(payload: {
   const app = payload.target?.app ?? payload.app
   const instance = payload.target?.instance ?? payload.instance
   if (!app || !instance) return
+
+  if (payload.action === 'start') {
+    const check = detectInstanceCardConflicts(nodeId, instance)
+    if (check.conflicts.length === 0) {
+      void cluster.triggerInstanceAction(nodeId, app.id, instance.instance_id, 'start')
+      return
+    }
+    conflictState.value = {
+      open: true,
+      nodeId,
+      app,
+      instance,
+      accel: app.accelerator?.type || check.accel,
+      conflicts: check.conflicts,
+      hasLegacy: check.hasLegacy,
+      busy: false,
+    }
+    return
+  }
 
   const isStop = payload.action === 'stop'
   confirmState.value = {
@@ -248,6 +331,7 @@ onBeforeUnmount(() => {
       :instance-id="drawerTarget.instanceId"
       @close="drawerOpen = false"
       @open-config="openConfig"
+      @open-add-instance="openAddInstance"
       @confirm-action="openConfirmAction"
     />
 
@@ -279,5 +363,97 @@ onBeforeUnmount(() => {
       @cancel="confirmState.open = false"
       @confirm="confirmState.onConfirm"
     />
+
+    <!-- Card Conflict Dialog -->
+    <Teleport to="body">
+      <Transition name="modal-fade">
+        <div
+          v-if="conflictState.open && conflictState.instance"
+          class="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          @click.self="!conflictState.busy && (conflictState.open = false)"
+        >
+          <div class="modal-panel w-full max-w-[520px] overflow-hidden rounded-2xl border border-amber-500/40 bg-[var(--bg-elev)] shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+            <div class="flex items-start justify-between gap-3 border-b border-[var(--border-soft)] px-5 py-4">
+              <div class="flex items-center gap-2.5">
+                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-amber-500/35 bg-amber-500/12 text-amber-300">
+                  <AlertTriangle :size="16" />
+                </span>
+                <div>
+                  <h3 class="text-[16px] font-semibold text-[var(--fg)]">
+                    加速卡冲突预警 · {{ conflictState.instance.ref }}
+                  </h3>
+                  <p class="mono text-[11.5px] text-[var(--muted)]">
+                    节点 {{ conflictState.nodeId }} 目标卡位当前正有其他容器运行
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="grid h-7 w-7 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-2)]"
+                :disabled="conflictState.busy"
+                @click="conflictState.open = false"
+              >
+                <X :size="15" />
+              </button>
+            </div>
+
+            <div class="space-y-3 px-5 py-4 text-xs">
+              <div class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3">
+                <div
+                  v-for="c in conflictState.conflicts"
+                  :key="c.index"
+                  class="mono flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span class="font-semibold text-amber-300">{{ accelDisplay(conflictState.accel) }} {{ c.index }}</span>
+                  <span class="text-[var(--fg-2)]">{{ c.owners.join(', ') }}</span>
+                </div>
+              </div>
+
+              <div
+                v-if="conflictState.hasLegacy"
+                class="rounded-xl border border-red-500/35 bg-red-500/10 p-3 leading-relaxed text-red-200"
+              >
+                冲突中包含 <span class="mono font-semibold">(legacy)</span> 平台外老业务容器，AlcorOps 严格禁止自动停止 legacy 容器。若确认显存充足可选择「直接启动（共享显存）」，否则请先调整卡号。
+              </div>
+              <p v-else class="leading-relaxed text-[var(--muted)]">
+                可选择直接共享显存启动（适合 embedding / reranker 等轻量模型同卡共存），或一键「停冲突服务并启动」先安全停止冲突的 AlcorOps 纳管实例。
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-soft)] bg-[var(--surface)] px-5 py-3">
+              <button
+                type="button"
+                class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+                :disabled="conflictState.busy"
+                @click="conflictState.open = false"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3.5 text-xs font-medium text-[var(--fg)] hover:bg-[var(--surface-3)] disabled:opacity-50"
+                :disabled="conflictState.busy"
+                @click="resolveStartConflict(false)"
+              >
+                <Play :size="13" />
+                <span>直接启动（共享显存）</span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500 px-4 text-xs font-semibold text-black hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="conflictState.busy || conflictState.hasLegacy"
+                :title="conflictState.hasLegacy ? '包含受保护的 legacy 容器，禁止自动停止' : '先停止冲突的纳管容器再启动'"
+                @click="resolveStartConflict(true)"
+              >
+                <Square :size="12" />
+                <span>{{ conflictState.busy ? '执行中…' : '停冲突服务并启动' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </AppShell>
 </template>

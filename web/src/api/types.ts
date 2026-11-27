@@ -187,6 +187,19 @@ export interface DockerImageInfo {
 
 export type InstanceActionType = 'start' | 'stop' | 'restart' | 'recreate'
 
+export interface ConflictInstance {
+  app_id?: string
+  instance_id?: string
+  container_name: string
+  managed: boolean
+}
+
+export interface CardConflict {
+  card_index: number
+  containers: string[]
+  details?: ConflictInstance[]
+}
+
 export interface ActionRequest {
   remove?: boolean
   snapshot?: boolean
@@ -198,7 +211,8 @@ export interface ActionResponse {
   ok: boolean
   message: string
   snapshot_tag?: string
-  conflicts?: { card_index: number; containers: string[] }[]
+  conflicts?: CardConflict[]
+  stopped_conflicts?: string[]
 }
 
 export interface UpdateConfigRequest {
@@ -234,4 +248,80 @@ export interface LogEvent {
   stream: string
   line: string
   ts: string
+}
+
+export interface ModelDirInfo {
+  name: string
+  path: string
+  is_dir: boolean
+  modified_at: string
+}
+
+export interface TemplateInfo {
+  id: string
+  name: string
+  description: string
+  category: string
+  runtime: string
+  accelerator: string
+  topology: string
+  multi_instance: boolean
+  defaults?: Record<string, unknown>
+  service_yaml?: string
+  compose_yaml?: string
+  env_example?: string
+}
+
+export interface DeployAppRequest {
+  app_id: string
+  app_name: string
+  template_id?: string
+  service_yaml: string
+  compose_yaml: string
+  env: Record<string, string>
+  instances?: Record<string, string>[]
+  start?: boolean
+  no_wait?: boolean
+  stop_conflicts?: boolean
+}
+
+export interface UpdateAppSettingsRequest {
+  multi_instance?: boolean
+  name?: string
+}
+
+export interface UpdateAppSettingsResponse {
+  ok: boolean
+  app_id: string
+  multi_instance: boolean
+  name: string
+  message: string
+}
+
+export interface BootstrapNodeRequest {
+  ssh_host?: string
+  ssh_port?: number
+  ssh_user?: string
+  auth_method: 'key' | 'password'
+  private_key?: string
+  passphrase?: string
+  password?: string
+  server_ws_url: string
+  agent_token?: string
+  rotate_token?: boolean
+  apps_root?: string
+  models_root?: string
+  use_sudo?: boolean
+}
+
+export interface BootstrapStep {
+  name: string
+  label: string
+  status: 'pending' | 'running' | 'done' | 'failed' | string
+  detail?: string
+}
+
+export interface BootstrapResponse {
+  task_id: string
+  task: Task
 }

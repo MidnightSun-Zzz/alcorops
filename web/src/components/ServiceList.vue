@@ -170,7 +170,7 @@ function resetFilters() {
 }
 
 function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary, action: InstanceActionType) {
-  if (action === 'stop' || action === 'recreate') {
+  if (action === 'start' || action === 'stop' || action === 'recreate') {
     emit('confirmAction', { target: { nodeId, app, instance }, action })
     return
   }

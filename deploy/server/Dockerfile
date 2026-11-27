@@ -25,17 +25,22 @@ ARG APP_VERSION=0.1.0
 ARG BUILD_TIME=unknown
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embedweb -trimpath \
     -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
-    -o /out/alcorops-server ./cmd/server
+    -o /out/alcorops-server ./cmd/server && \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath \
+    -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
+    -o /out/alcorops-agent ./cmd/agent
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
 COPY --from=go-builder /out/alcorops-server /usr/local/bin/alcorops-server
+COPY --from=go-builder /out/alcorops-agent /usr/local/share/alcorops/alcorops-agent
 RUN mkdir -p /data
 
 ENV ALCOROPS_LISTEN_ADDR=:8080 \
     ALCOROPS_DB_PATH=/data/alcorops.db \
+    ALCOROPS_AGENT_BINARY=/usr/local/share/alcorops/alcorops-agent \
     TZ=Asia/Shanghai
 
 EXPOSE 8080
