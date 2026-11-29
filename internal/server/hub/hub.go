@@ -100,6 +100,21 @@ func (h *Hub) IsOnline(nodeID string) bool {
 	return ok && entry.session != nil && !entry.session.IsClosed()
 }
 
+// Disconnect terminates a live node tunnel session and clears its cached snapshot.
+func (h *Hub) Disconnect(nodeID string) {
+	h.mu.Lock()
+	entry, ok := h.conns[nodeID]
+	if ok {
+		delete(h.conns, nodeID)
+	}
+	delete(h.snapshots, nodeID)
+	h.mu.Unlock()
+	if ok && entry != nil && entry.session != nil {
+		_ = entry.session.Close()
+	}
+	h.notify()
+}
+
 func (h *Hub) Snapshot(nodeID string) (protocol.HeartbeatPayload, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

@@ -26,9 +26,31 @@ const router = createRouter({
       component: () => import('@/views/BenchmarkView.vue'),
     },
     {
+      path: '/tasks',
+      name: 'tasks',
+      component: () => import('@/views/TasksAuditView.vue'),
+    },
+    {
+      path: '/nodes',
+      name: 'nodes',
+      component: () => import('@/views/NodesView.vue'),
+      meta: { requiresAdmin: true },
+    },
+    {
+      path: '/users',
+      name: 'users',
+      component: () => import('@/views/UsersView.vue'),
+      meta: { requiresAdmin: true },
+    },
+    {
       path: '/admin',
-      name: 'admin',
-      component: () => import('@/views/AdminView.vue'),
+      redirect: (to) => {
+        const tab = String(to.query.tab || '')
+        if (tab === 'users') return '/users'
+        if (tab === 'nodes') return '/nodes'
+        if (tab === 'audit') return { path: '/tasks', query: { tab: 'audit' } }
+        return '/tasks'
+      },
     },
     {
       path: '/:pathMatch(.*)*',
@@ -55,6 +77,10 @@ router.beforeEach(async (to) => {
       path: '/login',
       query: to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : undefined,
     }
+  }
+
+  if (to.meta.requiresAdmin && !auth.isAdmin) {
+    return { path: '/' }
   }
 
   return true

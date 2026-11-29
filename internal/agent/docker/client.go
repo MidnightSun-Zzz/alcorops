@@ -257,7 +257,16 @@ func ContainerDevices(info types.ContainerJSON) []int {
 	}
 	if raw == "" {
 		env := ContainerEnvMap(info)
-		for _, k := range []string{"HIP_VISIBLE_DEVICES", "CARDS", "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES"} {
+		for _, k := range []string{
+			"HIP_VISIBLE_DEVICES",
+			"CARDS",
+			"CUDA_VISIBLE_DEVICES",
+			"NVIDIA_VISIBLE_DEVICES",
+			"ASCEND_RT_VISIBLE_DEVICES",
+			"MLU_VISIBLE_DEVICES",
+			"ROCR_VISIBLE_DEVICES",
+			"MUSA_VISIBLE_DEVICES",
+		} {
 			if v := env[k]; v != "" && v != "all" && v != "none" {
 				raw = v
 				break

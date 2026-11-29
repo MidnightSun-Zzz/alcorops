@@ -109,7 +109,7 @@ const conflictState = ref<{
   nodeId: '',
   app: null,
   instance: null,
-  accel: 'dcu',
+  accel: '',
   conflicts: [],
   hasLegacy: false,
   busy: false,
@@ -135,7 +135,7 @@ function detectInstanceCardConflicts(nodeId: string, instance: InstanceSummary) 
     }
   }
   return {
-    accel: no?.hardware?.accelerator || no?.node.accelerator || 'dcu',
+    accel: no?.hardware?.accelerator || no?.node.accelerator || '',
     conflicts: found,
     hasLegacy: found.some((c) => c.hasLegacy),
   }

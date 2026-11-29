@@ -462,34 +462,64 @@ func (s *Store) SetNodeStatus(nodeID, status string) error {
 	return err
 }
 
-func (s *Store) UpdateNodeMeta(nodeID string, displayName, sshHost, sshUser, status *string, sshPort *int) (*Node, error) {
+type NodeMetaPatch struct {
+	DisplayName *string
+	SSHHost     *string
+	SSHUser     *string
+	SSHPort     *int
+	Status      *string
+	AppsRoot    *string
+	BenchRoot   *string
+	ModelsRoot  *string
+}
+
+func (s *Store) PatchNodeMeta(nodeID string, p NodeMetaPatch) (*Node, error) {
 	n, err := s.GetNode(nodeID)
 	if err != nil {
 		return nil, err
 	}
-	if displayName != nil && *displayName != "" {
-		n.DisplayName = *displayName
+	if p.DisplayName != nil && strings.TrimSpace(*p.DisplayName) != "" {
+		n.DisplayName = strings.TrimSpace(*p.DisplayName)
 	}
-	if sshHost != nil && *sshHost != "" {
-		n.SSHHost = *sshHost
+	if p.SSHHost != nil && strings.TrimSpace(*p.SSHHost) != "" {
+		n.SSHHost = strings.TrimSpace(*p.SSHHost)
 	}
-	if sshUser != nil && *sshUser != "" {
-		n.SSHUser = *sshUser
+	if p.SSHUser != nil && strings.TrimSpace(*p.SSHUser) != "" {
+		n.SSHUser = strings.TrimSpace(*p.SSHUser)
 	}
-	if sshPort != nil && *sshPort > 0 {
-		n.SSHPort = *sshPort
+	if p.SSHPort != nil && *p.SSHPort > 0 {
+		n.SSHPort = *p.SSHPort
 	}
-	if status != nil && *status != "" {
-		n.Status = *status
+	if p.Status != nil && strings.TrimSpace(*p.Status) != "" {
+		n.Status = strings.TrimSpace(*p.Status)
+	}
+	if p.AppsRoot != nil && strings.TrimSpace(*p.AppsRoot) != "" {
+		n.AppsRoot = strings.TrimSpace(*p.AppsRoot)
+	}
+	if p.BenchRoot != nil && strings.TrimSpace(*p.BenchRoot) != "" {
+		n.BenchRoot = strings.TrimSpace(*p.BenchRoot)
+	}
+	if p.ModelsRoot != nil && strings.TrimSpace(*p.ModelsRoot) != "" {
+		n.ModelsRoot = strings.TrimSpace(*p.ModelsRoot)
 	}
 	_, err = s.db.Exec(
-		`UPDATE nodes SET display_name=?, ssh_host=?, ssh_port=?, ssh_user=?, status=?, updated_at=? WHERE id=?`,
-		n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.Status, time.Now().UTC(), nodeID,
+		`UPDATE nodes SET display_name=?, ssh_host=?, ssh_port=?, ssh_user=?, status=?, apps_root=?, bench_root=?, models_root=?, updated_at=? WHERE id=?`,
+		n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.Status, n.AppsRoot, n.BenchRoot, n.ModelsRoot, time.Now().UTC(), nodeID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	return s.GetNode(nodeID)
+}
+
+func (s *Store) UpdateNodeMeta(nodeID string, displayName, sshHost, sshUser, status *string, sshPort *int) (*Node, error) {
+	return s.PatchNodeMeta(nodeID, NodeMetaPatch{
+		DisplayName: displayName,
+		SSHHost:     sshHost,
+		SSHUser:     sshUser,
+		SSHPort:     sshPort,
+		Status:      status,
+	})
 }
 
 func (s *Store) DeleteNode(nodeID string) error {

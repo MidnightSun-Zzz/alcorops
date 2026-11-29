@@ -164,10 +164,10 @@ function handleRefresh() {
         </RouterLink>
 
         <RouterLink
-          :to="{ path: '/admin', query: { tab: 'tasks' } }"
+          to="/tasks"
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
-            route.name === 'admin' && (route.query.tab === 'tasks' || route.query.tab === 'audit' || !route.query.tab)
+            route.name === 'tasks'
               ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
@@ -184,16 +184,33 @@ function handleRefresh() {
 
         <RouterLink
           v-if="auth.isAdmin"
-          :to="{ path: '/admin', query: { tab: 'users' } }"
+          to="/nodes"
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
-            route.name === 'admin' && (route.query.tab === 'users' || route.query.tab === 'nodes')
+            route.name === 'nodes'
+              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
+          "
+        >
+          <Server :size="16" class="shrink-0" />
+          <span class="flex-1">节点管理</span>
+          <span class="mono rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+            {{ cluster.nodes.length }}
+          </span>
+        </RouterLink>
+
+        <RouterLink
+          v-if="auth.isAdmin"
+          to="/users"
+          class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
+          :class="
+            route.name === 'users'
               ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
           <Users :size="16" class="shrink-0" />
-          <span class="flex-1">用户与节点</span>
+          <span class="flex-1">用户管理</span>
         </RouterLink>
       </nav>
 
@@ -224,7 +241,7 @@ function handleRefresh() {
             <span class="h-2 w-2 rounded-full" :class="nodeDotClass(no.node.status, no.online)" />
             <span class="min-w-0 truncate">
               <span class="mono block truncate text-[12.5px] font-medium leading-tight">
-                {{ no.node.id }}
+                {{ no.node.display_name || no.node.id }}
               </span>
               <span class="mono block text-[10.5px] text-[var(--muted)]">
                 {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ·

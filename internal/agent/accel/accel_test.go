@@ -45,3 +45,47 @@ func TestParseNvidiaSMICSV(t *testing.T) {
 		t.Fatalf("unexpected nvidia card0: %+v", cards[0])
 	}
 }
+
+func TestParseAscendNPUSMI(t *testing.T) {
+	out := `
++------------------------------------------------------------------------------------------------+
+| npu-smi 23.0.0                   Version: 23.0.0                                               |
++---------------------------+---------------+----------------------------------------------------+
+| NPU   Name                | Health        | Power(W)    Temp(C)           Hugepages-Usage(page)|
+| Chip                      | Bus-Id        | AICore(%)   Memory-Usage(MB)  HBM-Usage(MB)        |
++===========================+===============+====================================================+
+| 0     910B2               | OK            | 89.4        42                0    / 0             |
+| 0                         | 0000:C1:00.0  | 65          2840 / 15000      32768 / 65536        |
++===========================+===============+====================================================+
+| 1     910B2               | OK            | 76.2        40                0    / 0             |
+| 0                         | 0000:C2:00.0  | 0           2100 / 15000      512   / 65536        |
++===========================+===============+====================================================+
+`
+	cards := ParseAscendNPUSMI(out)
+	if len(cards) != 2 {
+		t.Fatalf("expected 2 ascend cards, got %d", len(cards))
+	}
+	if cards[0].Name != "910B2" || cards[0].PowerW != 89.4 || cards[0].TempC != 42 || cards[0].UtilPct != 65 || cards[0].VRAMUsedMiB != 32768 || cards[0].VRAMTotalMiB != 65536 || cards[0].VRAMPct != 50.0 {
+		t.Fatalf("unexpected ascend card0: %+v", cards[0])
+	}
+	if cards[1].VRAMUsedMiB != 512 {
+		t.Fatalf("unexpected ascend card1: %+v", cards[1])
+	}
+}
+
+func TestParseCambriconCNMonAndMThreadsCSV(t *testing.T) {
+	cnmonOut := `
+| 0    MLU370-S4 | 0000:1A:00.0 | 45 C | 68.5 W / 150.0 W | 12288 MiB / 24576 MiB | 72 % |
+| 1    MLU370-S4 | 0000:1B:00.0 | 42 C | 35.0 W / 150.0 W | 0 MiB / 24576 MiB     | 0 %  |
+`
+	mlu := ParseCambriconCNMon(cnmonOut)
+	if len(mlu) != 2 || mlu[0].Name != "MLU370-S4" || mlu[0].VRAMPct != 50.0 || mlu[0].UtilPct != 72 || mlu[0].PowerCapW != 150.0 {
+		t.Fatalf("unexpected cambricon mlu parsed: %+v", mlu)
+	}
+
+	musaCSV := `0, MTT S4000, 51, 140.0, 300.0, 24576, 49152, 80`
+	musa := ParseMThreadsCSV(musaCSV)
+	if len(musa) != 1 || musa[0].Name != "MTT S4000" || musa[0].VRAMPct != 50.0 || musa[0].UtilPct != 80 {
+		t.Fatalf("unexpected musa parsed: %+v", musa)
+	}
+}

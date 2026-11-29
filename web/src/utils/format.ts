@@ -25,11 +25,39 @@ export function accelDisplay(accel: string | undefined): string {
     case 'dcu':
       return 'DCU'
     case 'nvidia':
+    case 'rocm':
       return 'GPU'
+    case 'ascend':
+      return 'NPU'
+    case 'mlu':
+      return 'MLU'
+    case 'musa':
+      return 'MUSA'
     case 'cpu':
       return 'CPU'
     default:
-      return accel ? accel.toUpperCase() : 'ACCEL'
+      return '加速卡'
+  }
+}
+
+export function accelFullLabel(accel: string | undefined): string {
+  switch ((accel || '').toLowerCase()) {
+    case 'dcu':
+      return '海光 DCU'
+    case 'nvidia':
+      return 'NVIDIA GPU'
+    case 'ascend':
+      return '华为昇腾 NPU'
+    case 'mlu':
+      return '寒武纪 MLU'
+    case 'musa':
+      return '摩尔线程 MUSA'
+    case 'rocm':
+      return 'AMD ROCm GPU'
+    case 'cpu':
+      return 'CPU'
+    default:
+      return '异构加速卡'
   }
 }
 

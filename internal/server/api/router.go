@@ -446,24 +446,52 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		SSHUser     *string `json:"ssh_user"`
 		SSHPort     *int    `json:"ssh_port"`
 		Status      *string `json:"status"`
+		AppsRoot    *string `json:"apps_root"`
+		BenchRoot   *string `json:"bench_root"`
+		ModelsRoot  *string `json:"models_root"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	node, err := s.Svc.Store.UpdateNodeMeta(nodeID, req.DisplayName, req.SSHHost, req.SSHUser, req.Status, req.SSHPort)
+	node, err := s.Svc.Store.PatchNodeMeta(nodeID, store.NodeMetaPatch{
+		DisplayName: req.DisplayName,
+		SSHHost:     req.SSHHost,
+		SSHUser:     req.SSHUser,
+		SSHPort:     req.SSHPort,
+		Status:      req.Status,
+		AppsRoot:    req.AppsRoot,
+		BenchRoot:   req.BenchRoot,
+		ModelsRoot:  req.ModelsRoot,
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if op := UserFromContext(r.Context()); op != nil {
+		detailBytes, _ := json.Marshal(req)
+		_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+			OperatorID:   op.ID,
+			OperatorName: op.Username,
+			Action:       "node.update",
+			TargetType:   "node",
+			TargetID:     nodeID,
+			DetailJSON:   string(detailBytes),
+			IPAddr:       clientIP(r),
+		})
 	}
 	writeJSON(w, http.StatusOK, node)
 }
 
 func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	nodeID := chi.URLParam(r, "nodeID")
+	force := r.URL.Query().Get("force") == "true"
 	if s.Svc.Hub.IsOnline(nodeID) {
-		writeErr(w, http.StatusConflict, "disconnect agent before deleting node")
-		return
+		if !force {
+			writeErr(w, http.StatusConflict, "disconnect agent before deleting node (or pass force=true)")
+			return
+		}
+		s.Svc.Hub.Disconnect(nodeID)
 	}
 	if err := s.Svc.Store.DeleteNode(nodeID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -476,6 +504,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		Action:       "node.delete",
 		TargetType:   "node",
 		TargetID:     nodeID,
+		DetailJSON:   fmt.Sprintf(`{"force":%t}`, force),
 		IPAddr:       clientIP(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

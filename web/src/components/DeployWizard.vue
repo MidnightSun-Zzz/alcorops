@@ -808,7 +808,7 @@ onMounted(async () => {
                 <input
                   v-model="form.image"
                   type="text"
-                  placeholder="或输入本地镜像 Tag，如 local/vllm-dcu:latest"
+                  placeholder="或输入本地镜像 Tag，如 local/vllm:latest"
                   class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
                 />
               </div>

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { CardMetrics, NodeOverview } from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
-import { accelDisplay, instanceStatusMeta, mibToGiB } from '@/utils/format'
+import { accelDisplay, accelFullLabel, instanceStatusMeta, mibToGiB } from '@/utils/format'
 
 const cluster = useClusterStore()
 
@@ -85,7 +85,7 @@ function cardTooltip(card: CardMetrics, accel: string): string {
           {{
             isAllScope
               ? '加速卡资源 · 全集群'
-              : `${accelDisplay(singleNode?.hardware?.accelerator || singleNode?.node.accelerator)} 实时监控 · ${singleNode?.node.id}`
+              : `${accelDisplay(singleNode?.hardware?.accelerator || singleNode?.node.accelerator)} 实时监控 · ${singleNode?.node.display_name || singleNode?.node.id}`
           }}
         </h2>
         <p class="text-[12.5px] text-[var(--muted)]">
@@ -93,8 +93,8 @@ function cardTooltip(card: CardMetrics, accel: string): string {
             {{ cluster.nodes.length }} 台节点 · {{ totals.cards }} 张加速卡 · 点击节点下钻单卡详情
           </template>
           <template v-else-if="singleNode">
-            {{ singleNode.node.ssh_host }} · {{ totals.cards }} 张
-            {{ accelDisplay(singleNode.hardware?.accelerator || singleNode.node.accelerator) }}
+            {{ singleNode.node.id }} ({{ singleNode.node.ssh_host }}) · {{ totals.cards }} 张
+            {{ accelFullLabel(singleNode.hardware?.accelerator || singleNode.node.accelerator) }}
             · {{ singleNode.online ? '实时采集在线' : '节点当前离线（展示最近缓存）' }}
           </template>
         </p>
@@ -199,13 +199,20 @@ function cardTooltip(card: CardMetrics, accel: string): string {
           v-for="card in singleNode.hardware.cards"
           :key="card.index"
           :title="cardTooltip(card, singleNode.hardware.accelerator)"
-          class="group flex flex-col gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--surface-2)] px-3.5 py-3 transition-colors hover:border-[var(--border-strong)]"
+          class="group flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--surface-2)] px-3.5 py-3 transition-colors hover:border-[var(--border-strong)]"
         >
           <!-- Card header: ID + Temp + Power -->
           <div class="flex items-baseline justify-between gap-2">
-            <div class="flex items-center gap-1.5">
-              <span class="mono text-[12px] font-semibold tracking-wide text-[var(--fg)]">
+            <div class="flex min-w-0 items-center gap-1.5">
+              <span class="mono shrink-0 text-[12px] font-semibold tracking-wide text-[var(--fg)]">
                 {{ accelDisplay(singleNode.hardware.accelerator) }} {{ card.index }}
+              </span>
+              <span
+                v-if="card.name"
+                class="mono truncate text-[10px] text-[var(--muted)]"
+                :title="card.name"
+              >
+                {{ card.name }}
               </span>
               <span
                 v-if="card.owners && card.owners.some(isLegacyOwner)"

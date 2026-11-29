@@ -307,6 +307,9 @@ export function updateNode(
     ssh_port?: number
     ssh_user?: string
     status?: string
+    apps_root?: string
+    bench_root?: string
+    models_root?: string
   },
 ) {
   return apiFetch<Node>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
@@ -315,8 +318,9 @@ export function updateNode(
   })
 }
 
-export function deleteNode(nodeId: string) {
-  return apiFetch<{ ok: boolean }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
+export function deleteNode(nodeId: string, force = false) {
+  const qs = force ? '?force=true' : ''
+  return apiFetch<{ ok: boolean }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}${qs}`, {
     method: 'DELETE',
   })
 }

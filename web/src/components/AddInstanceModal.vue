@@ -32,7 +32,7 @@ const errorMsg = ref('')
 const nodeOverview = computed(() => cluster.nodes.find((n) => n.node.id === props.nodeId) ?? null)
 const nodeCards = computed(() => nodeOverview.value?.hardware?.cards ?? [])
 const accelType = computed(
-  () => props.app?.accelerator?.type || nodeOverview.value?.hardware?.accelerator || 'dcu',
+  () => props.app?.accelerator?.type || nodeOverview.value?.hardware?.accelerator || nodeOverview.value?.node.accelerator || '',
 )
 
 function suggestNextId(app: AppSummary): string {

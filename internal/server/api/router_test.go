@@ -692,3 +692,110 @@ func TestPhase4BenchmarksRBACStreamCompareAndDesensitization(t *testing.T) {
 		t.Fatalf("missing audit logs (start=%v cancel=%v)", hasStart, hasCancel)
 	}
 }
+
+func TestNodeEditAndForceDeleteOnlineNode(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "nodes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	cnResp := doReq(http.MethodPost, "/api/v1/nodes", `{"id":"gpu-node-01","ssh_host":"10.0.0.10"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	// Connect agent so node is online
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "gpu-node-01")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatalf("agent dial failed: %v", err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("gpu-node-01") {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 1. Edit all editable node metadata fields
+	patchResp := doReq(http.MethodPatch, "/api/v1/nodes/gpu-node-01", `{
+		"display_name":"Ascend Node 01",
+		"ssh_host":"10.0.0.11",
+		"ssh_port":2222,
+		"ssh_user":"ops",
+		"apps_root":"/opt/ai/apps",
+		"models_root":"/opt/ai/models",
+		"bench_root":"/opt/ai/bench"
+	}`)
+	var updated store.Node
+	_ = json.NewDecoder(patchResp.Body).Decode(&updated)
+	_ = patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK || updated.DisplayName != "Ascend Node 01" ||
+		updated.SSHHost != "10.0.0.11" || updated.SSHPort != 2222 || updated.SSHUser != "ops" ||
+		updated.AppsRoot != "/opt/ai/apps" || updated.ModelsRoot != "/opt/ai/models" || updated.BenchRoot != "/opt/ai/bench" {
+		t.Fatalf("unexpected updated node: status=%d node=%+v", patchResp.StatusCode, updated)
+	}
+
+	// 2. Delete without force while online -> 409 Conflict
+	delNoForce := doReq(http.MethodDelete, "/api/v1/nodes/gpu-node-01", "")
+	_ = delNoForce.Body.Close()
+	if delNoForce.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 deleting online node without force, got %d", delNoForce.StatusCode)
+	}
+
+	// 3. Delete with ?force=true -> disconnects and deletes cleanly (200)
+	delForce := doReq(http.MethodDelete, "/api/v1/nodes/gpu-node-01?force=true", "")
+	_ = delForce.Body.Close()
+	if delForce.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 force deleting online node, got %d", delForce.StatusCode)
+	}
+	if h.IsOnline("gpu-node-01") {
+		t.Fatal("expected node disconnected from hub after force delete")
+	}
+	if _, err := st.GetNode("gpu-node-01"); err == nil {
+		t.Fatal("expected node removed from store after force delete")
+	}
+}

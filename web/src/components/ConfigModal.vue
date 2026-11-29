@@ -37,7 +37,7 @@ const liveApp = computed(
 const isMultiInstance = computed(() => Boolean(liveApp.value?.multi_instance))
 const nodeCards = computed(() => nodeOverview.value?.hardware?.cards ?? [])
 const accelType = computed(
-  () => props.app?.accelerator?.type || nodeOverview.value?.hardware?.accelerator || nodeOverview.value?.node.accelerator || 'dcu',
+  () => props.app?.accelerator?.type || nodeOverview.value?.hardware?.accelerator || nodeOverview.value?.node.accelerator || '',
 )
 
 const fields = computed<ConfigurableEnv[]>(() => props.app?.configurable_envs ?? [])
