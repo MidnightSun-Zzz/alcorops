@@ -329,11 +329,13 @@ function manualInstallCommand(no: NodeOverview): string {
   const portFlag = no.node.ssh_port && no.node.ssh_port !== 22 ? ` -P ${no.node.ssh_port}` : ''
   const sshPortFlag = no.node.ssh_port && no.node.ssh_port !== 22 ? ` -p ${no.node.ssh_port}` : ''
   return [
-    `# 1. 上传离线二进制与安装脚本至目标节点`,
-    `scp${portFlag} dist/alcorops-agent deploy/agent/install-agent.sh deploy/agent/alcorops-agent.service ${target}:/tmp/`,
+    `# 1. 根据目标节点架构 (uname -m) 选择对应离线二进制：`,
+    `#    x86_64 -> dist/alcorops-agent-linux-amd64 (或 dist/alcorops-agent)`,
+    `#    aarch64/arm64 -> dist/alcorops-agent-linux-arm64`,
+    `scp${portFlag} dist/alcorops-agent-linux-amd64 deploy/agent/install-agent.sh deploy/agent/alcorops-agent.service ${target}:/tmp/`,
     ``,
-    `# 2. 在目标节点执行离线安装并启用 systemd 服务`,
-    `ssh${sshPortFlag} ${target} 'cd /tmp && ALCOROPS_SERVER_URL=${defaultServerWSURL()} ALCOROPS_NODE_ID=${no.node.id} ALCOROPS_AGENT_TOKEN=${tok} bash install-agent.sh ./alcorops-agent && rm -f /tmp/alcorops-agent /tmp/install-agent.sh /tmp/alcorops-agent.service'`,
+    `# 2. 在目标节点执行离线安装并启用 systemd 服务（ARM64 节点请替换为 ./alcorops-agent-linux-arm64）`,
+    `ssh${sshPortFlag} ${target} 'cd /tmp && ALCOROPS_SERVER_URL=${defaultServerWSURL()} ALCOROPS_NODE_ID=${no.node.id} ALCOROPS_AGENT_TOKEN=${tok} bash install-agent.sh ./alcorops-agent-linux-amd64 && rm -f /tmp/alcorops-agent-linux-* /tmp/alcorops-agent /tmp/install-agent.sh /tmp/alcorops-agent.service'`,
   ].join('\n')
 }
 
@@ -706,7 +708,7 @@ onBeforeUnmount(() => {
               <div class="flex items-start gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-200">
                 <ShieldCheck :size="16" class="mt-0.5 shrink-0 text-emerald-400" />
                 <span>
-                  安全承诺：SSH 私钥、临时密码与 Agent Token 仅在控制面本次内存装机流程中使用，<strong>绝不写入磁盘、数据库或审计日志</strong>。
+                  自动识别目标节点架构（<span class="mono">x86_64</span> / <span class="mono">aarch64</span>）并推送对应架构的离线二进制。SSH 私钥、临时密码与 Agent Token 仅在控制面本次内存装机流程中使用，<strong>绝不写入磁盘、数据库或审计日志</strong>。
                 </span>
               </div>
 

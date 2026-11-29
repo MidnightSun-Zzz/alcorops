@@ -26,17 +26,23 @@ ARG BUILD_TIME=unknown
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embedweb -trimpath \
     -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
     -o /out/alcorops-server ./cmd/server && \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
     -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
-    -o /out/alcorops-agent ./cmd/agent
+    -o /out/alcorops-agent-linux-amd64 ./cmd/agent && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+    -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
+    -o /out/alcorops-agent-linux-arm64 ./cmd/agent
 
 FROM alpine:3.21
+ARG TARGETARCH
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
 COPY --from=go-builder /out/alcorops-server /usr/local/bin/alcorops-server
-COPY --from=go-builder /out/alcorops-agent /usr/local/share/alcorops/alcorops-agent
-RUN mkdir -p /data
+COPY --from=go-builder /out/alcorops-agent-linux-amd64 /usr/local/share/alcorops/alcorops-agent-linux-amd64
+COPY --from=go-builder /out/alcorops-agent-linux-arm64 /usr/local/share/alcorops/alcorops-agent-linux-arm64
+RUN ln -sf "/usr/local/share/alcorops/alcorops-agent-linux-${TARGETARCH:-amd64}" /usr/local/share/alcorops/alcorops-agent && \
+    mkdir -p /data
 
 ENV ALCOROPS_LISTEN_ADDR=:8080 \
     ALCOROPS_DB_PATH=/data/alcorops.db \

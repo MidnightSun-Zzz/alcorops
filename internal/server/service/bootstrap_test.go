@@ -153,3 +153,115 @@ func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeLinuxArch(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{in: "x86_64\n", want: "amd64"},
+		{in: "  AMD64  ", want: "amd64"},
+		{in: "aarch64\n", want: "arm64"},
+		{in: "arm64", want: "arm64"},
+		{in: "riscv64", wantErr: true},
+		{in: "   ", wantErr: true},
+	}
+	for _, tc := range cases {
+		got, err := normalizeLinuxArch(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Fatalf("normalizeLinuxArch(%q): expected error, got %q", tc.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("normalizeLinuxArch(%q): unexpected error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("normalizeLinuxArch(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestResolveAgentBinaryForArch(t *testing.T) {
+	t.Run("docker layout resolves both amd64 and arm64 from symlinked path", func(t *testing.T) {
+		dir := t.TempDir()
+		amdPath := filepath.Join(dir, "alcorops-agent-linux-amd64")
+		armPath := filepath.Join(dir, "alcorops-agent-linux-arm64")
+		linkPath := filepath.Join(dir, "alcorops-agent")
+		if err := os.WriteFile(amdPath, []byte("ELF-AMD64"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(armPath, []byte("ELF-ARM64"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(amdPath, linkPath); err != nil {
+			t.Fatal(err)
+		}
+
+		svc := &Service{AgentBinaryPath: linkPath}
+		gotAMD, err := svc.resolveAgentBinaryForArch("x86_64")
+		if err != nil || gotAMD != amdPath {
+			t.Fatalf("amd64 resolve = (%q, %v), want (%q, nil)", gotAMD, err, amdPath)
+		}
+		gotARM, err := svc.resolveAgentBinaryForArch("aarch64")
+		if err != nil || gotARM != armPath {
+			t.Fatalf("arm64 resolve = (%q, %v), want (%q, nil)", gotARM, err, armPath)
+		}
+	})
+
+	t.Run("missing arm64 never falls back to amd64 symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		amdPath := filepath.Join(dir, "alcorops-agent-linux-amd64")
+		linkPath := filepath.Join(dir, "alcorops-agent")
+		if err := os.WriteFile(amdPath, []byte("ELF-AMD64"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(amdPath, linkPath); err != nil {
+			t.Fatal(err)
+		}
+
+		svc := &Service{AgentBinaryPath: linkPath}
+		if _, err := svc.resolveAgentBinaryForArch("arm64"); err == nil {
+			t.Fatal("expected error when arm64 binary is missing, got nil")
+		}
+	})
+
+	t.Run("directory path resolves arch-specific binaries", func(t *testing.T) {
+		dir := t.TempDir()
+		amdPath := filepath.Join(dir, "alcorops-agent-linux-amd64")
+		armPath := filepath.Join(dir, "alcorops-agent-linux-arm64")
+		if err := os.WriteFile(amdPath, []byte("ELF-AMD64"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(armPath, []byte("ELF-ARM64"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		svc := &Service{AgentBinaryPath: dir}
+		gotARM, err := svc.resolveAgentBinaryForArch("arm64")
+		if err != nil || gotARM != armPath {
+			t.Fatalf("dir arm64 resolve = (%q, %v), want (%q, nil)", gotARM, err, armPath)
+		}
+	})
+
+	t.Run("legacy unsuffixed agent binary works as fallback", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		binPath := filepath.Join(dir, "alcorops-agent")
+		if err := os.WriteFile(binPath, []byte("ELF-CUSTOM"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		svc := &Service{AgentBinaryPath: binPath}
+		if _, err := svc.resolveAgentBinaryPath(); err != nil {
+			t.Fatalf("resolveAgentBinaryPath failed: %v", err)
+		}
+		got, err := svc.resolveAgentBinaryForArch("arm64")
+		if err != nil || got != binPath {
+			t.Fatalf("legacy fallback = (%q, %v), want (%q, nil)", got, err, binPath)
+		}
+	})
+}

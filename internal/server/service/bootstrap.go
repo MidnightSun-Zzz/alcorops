@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -73,15 +74,127 @@ func parseSSHSigner(privateKey, passphrase string) (ssh.Signer, error) {
 	return ssh.ParsePrivateKey(keyBytes)
 }
 
+func normalizeLinuxArch(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "x86_64", "amd64":
+		return "amd64", nil
+	case "aarch64", "arm64":
+		return "arm64", nil
+	default:
+		if v == "" {
+			return "", fmt.Errorf("empty remote host architecture from uname -m")
+		}
+		return "", fmt.Errorf("unsupported remote host architecture %q (supported: x86_64/amd64, aarch64/arm64)", strings.TrimSpace(raw))
+	}
+}
+
+func binaryMatchesArch(candidate, arch string) bool {
+	checkName := func(p string) (matched bool, explicit bool) {
+		base := strings.ToLower(filepath.Base(p))
+		switch {
+		case strings.HasSuffix(base, "-amd64") || strings.Contains(base, "-amd64."):
+			return arch == "amd64", true
+		case strings.HasSuffix(base, "-arm64") || strings.Contains(base, "-arm64."):
+			return arch == "arm64", true
+		default:
+			return true, false
+		}
+	}
+
+	if ok, explicit := checkName(candidate); explicit {
+		return ok
+	}
+	if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+		if ok, explicit := checkName(resolved); explicit {
+			return ok
+		}
+	}
+	return true
+}
+
+func isRegularNonEmptyFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+func appendUniqueCandidate(dst []string, p string) []string {
+	if p == "" {
+		return dst
+	}
+	for _, existing := range dst {
+		if existing == p {
+			return dst
+		}
+	}
+	return append(dst, p)
+}
+
+func (s *Service) resolveAgentBinaryForArch(arch string) (string, error) {
+	normArch, err := normalizeLinuxArch(arch)
+	if err != nil {
+		return "", err
+	}
+
+	var archCandidates []string
+	var fallbackCandidates []string
+
+	configured := strings.TrimSpace(s.AgentBinaryPath)
+	if configured != "" {
+		if info, statErr := os.Stat(configured); statErr == nil && info.IsDir() {
+			archCandidates = appendUniqueCandidate(archCandidates, filepath.Join(configured, "alcorops-agent-linux-"+normArch))
+			archCandidates = appendUniqueCandidate(archCandidates, filepath.Join(configured, "alcorops-agent-"+normArch))
+			fallbackCandidates = appendUniqueCandidate(fallbackCandidates, filepath.Join(configured, "alcorops-agent"))
+		} else {
+			dir := filepath.Dir(configured)
+			prefix := configured
+			for _, suffix := range []string{"-linux-amd64", "-linux-arm64", "-amd64", "-arm64"} {
+				if strings.HasSuffix(prefix, suffix) {
+					prefix = strings.TrimSuffix(prefix, suffix)
+					break
+				}
+			}
+			archCandidates = appendUniqueCandidate(archCandidates, prefix+"-linux-"+normArch)
+			archCandidates = appendUniqueCandidate(archCandidates, prefix+"-"+normArch)
+			archCandidates = appendUniqueCandidate(archCandidates, filepath.Join(dir, "alcorops-agent-linux-"+normArch))
+			archCandidates = appendUniqueCandidate(archCandidates, filepath.Join(dir, "alcorops-agent-"+normArch))
+			fallbackCandidates = appendUniqueCandidate(fallbackCandidates, configured)
+		}
+	}
+
+	for _, baseDir := range []string{"/usr/local/share/alcorops", "./dist"} {
+		archCandidates = appendUniqueCandidate(archCandidates, filepath.Join(baseDir, "alcorops-agent-linux-"+normArch))
+		archCandidates = appendUniqueCandidate(archCandidates, filepath.Join(baseDir, "alcorops-agent-"+normArch))
+		fallbackCandidates = appendUniqueCandidate(fallbackCandidates, filepath.Join(baseDir, "alcorops-agent"))
+	}
+
+	for _, p := range archCandidates {
+		if isRegularNonEmptyFile(p) {
+			return p, nil
+		}
+	}
+	for _, p := range fallbackCandidates {
+		if isRegularNonEmptyFile(p) && binaryMatchesArch(p, normArch) {
+			return p, nil
+		}
+	}
+
+	return "", fmt.Errorf("offline alcorops-agent binary for linux/%s not found on control plane (checked ALCOROPS_AGENT_BINARY)", normArch)
+}
+
 func (s *Service) resolveAgentBinaryPath() (string, error) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		if p, err := s.resolveAgentBinaryForArch(arch); err == nil {
+			return p, nil
+		}
+	}
 	candidates := make([]string, 0, 3)
 	if strings.TrimSpace(s.AgentBinaryPath) != "" {
 		candidates = append(candidates, s.AgentBinaryPath)
 	}
 	candidates = append(candidates, "/usr/local/share/alcorops/alcorops-agent", "./dist/alcorops-agent")
 	for _, p := range candidates {
-		info, err := os.Stat(p)
-		if err == nil && !info.IsDir() && info.Size() > 0 {
+		if isRegularNonEmptyFile(p) {
 			return p, nil
 		}
 	}
@@ -203,10 +316,6 @@ func (s *Service) StartBootstrapNode(
 	if err := s.ValidateBootstrapRequest(node, &req); err != nil {
 		return nil, err
 	}
-	binPath, err := s.resolveAgentBinaryPath()
-	if err != nil {
-		return nil, err
-	}
 
 	sanitizedBytes, _ := json.Marshal(sanitizeBootstrapPayload(req))
 	steps := initialBootstrapSteps()
@@ -236,11 +345,11 @@ func (s *Service) StartBootstrapNode(
 	})
 
 	// Capture credentials in memory only for the async goroutine; never persist or log them.
-	go func(taskID string, nID string, cfg protocol.BootstrapNodeRequest, localBin string) {
+	go func(taskID string, nID string, cfg protocol.BootstrapNodeRequest) {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		s.executeBootstrap(bgCtx, taskID, nID, cfg, localBin, steps)
-	}(task.ID, nodeID, req, binPath)
+		s.executeBootstrap(bgCtx, taskID, nID, cfg, steps)
+	}(task.ID, nodeID, req)
 
 	return task, nil
 }
@@ -249,7 +358,6 @@ func (s *Service) executeBootstrap(
 	ctx context.Context,
 	taskID, nodeID string,
 	req protocol.BootstrapNodeRequest,
-	localBinPath string,
 	steps []protocol.BootstrapStep,
 ) {
 	rotated := false
@@ -298,7 +406,18 @@ func (s *Service) executeBootstrap(
 		return
 	}
 	defer sftpCli.Close()
-	setStep(0, "done", addr, "SSH/SFTP 连接已建立")
+
+	archOut, err := runSSHCommand(ctx, sshCli, "uname -m")
+	if err != nil {
+		failAt(0, fmt.Errorf("detect remote architecture (uname -m): %w (%s)", err, strings.TrimSpace(archOut)))
+		return
+	}
+	targetArch, err := normalizeLinuxArch(archOut)
+	if err != nil {
+		failAt(0, err)
+		return
+	}
+	setStep(0, "done", fmt.Sprintf("%s (linux/%s)", addr, targetArch), fmt.Sprintf("SSH/SFTP 连接已建立，目标架构 linux/%s", targetArch))
 
 	randBuf := make([]byte, 6)
 	_, _ = rand.Read(randBuf)
@@ -315,14 +434,19 @@ func (s *Service) executeBootstrap(
 		_ = sftpCli.Remove(tmpScript)
 	}()
 
-	// Step 2: Upload alcorops-agent binary
-	setStep(1, "running", localBinPath, "正在通过 SFTP 推送 alcorops-agent 二进制…")
+	// Step 2: Upload alcorops-agent binary matching remote architecture
+	localBinPath, err := s.resolveAgentBinaryForArch(targetArch)
+	if err != nil {
+		failAt(1, err)
+		return
+	}
+	setStep(1, "running", fmt.Sprintf("linux/%s · %s", targetArch, localBinPath), fmt.Sprintf("正在通过 SFTP 推送 linux/%s alcorops-agent 二进制…", targetArch))
 	nBytes, err := uploadFileSFTP(sftpCli, localBinPath, tmpBin, 0o755)
 	if err != nil {
 		failAt(1, fmt.Errorf("upload agent binary: %w", err))
 		return
 	}
-	setStep(1, "done", fmt.Sprintf("%d bytes -> %s", nBytes, tmpBin), "二进制推送完成")
+	setStep(1, "done", fmt.Sprintf("linux/%s · %d bytes -> %s", targetArch, nBytes, tmpBin), fmt.Sprintf("linux/%s 二进制推送完成", targetArch))
 
 	// Step 3: Write agent.env and systemd unit
 	setStep(2, "running", "/etc/alcorops-agent/agent.env", "正在生成配置与 systemd 单元…")

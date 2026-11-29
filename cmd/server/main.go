@@ -30,7 +30,7 @@ func main() {
 	jwtSecret := flag.String("jwt-secret", envOr("ALCOROPS_JWT_SECRET", ""), "JWT HS256 signing secret")
 	adminUser := flag.String("admin-user", envOr("ALCOROPS_ADMIN_USER", "admin"), "Initial admin username")
 	adminPass := flag.String("admin-pass", envOr("ALCOROPS_ADMIN_PASS", ""), "Initial admin password")
-	agentBinary := flag.String("agent-binary", envOr("ALCOROPS_AGENT_BINARY", "/usr/local/share/alcorops/alcorops-agent"), "Path to linux/amd64 alcorops-agent binary for SSH+SFTP bootstrap")
+	agentBinary := flag.String("agent-binary", envOr("ALCOROPS_AGENT_BINARY", "/usr/local/share/alcorops/alcorops-agent"), "Path or prefix for offline alcorops-agent binaries (-linux-amd64 / -linux-arm64 auto-resolved during SSH+SFTP bootstrap)")
 	flag.Parse()
 
 	if *jwtSecret == "" {

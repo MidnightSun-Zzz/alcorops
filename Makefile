@@ -8,7 +8,7 @@ SKILL_NAME  := alcorops-model-deploy
 SKILL_ZIP   := $(DIST_DIR)/$(SKILL_NAME).zip
 DOCKER_TAG  ?= alcorops:latest
 
-.PHONY: all vet test web-install web-typecheck web-build web-dev build-agent build-server build-linux package-skill docker-build docker-build-amd64 docker-save docker-save-amd64 clean
+.PHONY: all vet test web-install web-typecheck web-build web-dev build-agent build-agent-amd64 build-agent-arm64 build-agents build-server build-server-arm64 build-linux build-linux-arm64 package-skill docker-build docker-build-amd64 docker-build-arm64 docker-save docker-save-amd64 docker-save-arm64 clean
 
 all: vet test web-typecheck build-linux package-skill
 
@@ -34,11 +34,27 @@ build-agent:
 	@mkdir -p $(DIST_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent ./cmd/agent
 
+build-agent-amd64:
+	@mkdir -p $(DIST_DIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent-linux-amd64 ./cmd/agent
+
+build-agent-arm64:
+	@mkdir -p $(DIST_DIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent-linux-arm64 ./cmd/agent
+
+build-agents: build-agent-amd64 build-agent-arm64
+
 build-server: web-build
 	@mkdir -p $(DIST_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedweb -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-server ./cmd/server
 
+build-server-arm64: web-build
+	@mkdir -p $(DIST_DIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags embedweb -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-server-linux-arm64 ./cmd/server
+
 build-linux: build-agent build-server
+
+build-linux-arm64: build-agent-arm64 build-server-arm64
 
 package-skill:
 	@mkdir -p $(DIST_DIR)
@@ -59,6 +75,9 @@ docker-build:
 docker-build-amd64:
 	docker build --platform linux/amd64 --build-arg APP_VERSION=$(APP_VERSION) --build-arg BUILD_TIME=$(BUILD_TIME) -f deploy/server/Dockerfile -t $(DOCKER_TAG) .
 
+docker-build-arm64:
+	docker build --platform linux/arm64 --build-arg APP_VERSION=$(APP_VERSION) --build-arg BUILD_TIME=$(BUILD_TIME) -f deploy/server/Dockerfile -t $(DOCKER_TAG) .
+
 docker-save: docker-build
 	@mkdir -p $(DIST_DIR)
 	docker save $(DOCKER_TAG) | gzip > $(DIST_DIR)/alcorops-server-image.tar.gz
@@ -68,6 +87,11 @@ docker-save-amd64: docker-build-amd64
 	@mkdir -p $(DIST_DIR)
 	docker save $(DOCKER_TAG) | gzip > $(DIST_DIR)/alcorops-server-image.tar.gz
 	@echo "Saved offline linux/amd64 image: $(DIST_DIR)/alcorops-server-image.tar.gz"
+
+docker-save-arm64: docker-build-arm64
+	@mkdir -p $(DIST_DIR)
+	docker save $(DOCKER_TAG) | gzip > $(DIST_DIR)/alcorops-server-image-arm64.tar.gz
+	@echo "Saved offline linux/arm64 image: $(DIST_DIR)/alcorops-server-image-arm64.tar.gz"
 
 clean:
 	rm -rf $(DIST_DIR) web/dist
