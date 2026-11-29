@@ -49,7 +49,7 @@ const throughputOption = computed<EChartsCoreOption>(() => ({
     textStyle: { color: '#FAFAFA', fontSize: 12 },
   },
   legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
-  grid: { top: 36, right: 54, bottom: 28, left: 54 },
+  grid: { top: 48, right: 54, bottom: 28, left: 54 },
   xAxis: {
     type: 'category',
     data: caseLabels.value,
@@ -107,7 +107,7 @@ const latencyOption = computed<EChartsCoreOption>(() => ({
     textStyle: { color: '#FAFAFA', fontSize: 12 },
   },
   legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
-  grid: { top: 36, right: 54, bottom: 28, left: 54 },
+  grid: { top: 48, right: 54, bottom: 28, left: 54 },
   xAxis: {
     type: 'category',
     data: caseLabels.value,
@@ -177,7 +177,7 @@ const hardwareHistoryOption = computed<EChartsCoreOption>(() => {
       textStyle: { color: '#FAFAFA', fontSize: 12 },
     },
     legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
-    grid: { top: 36, right: 54, bottom: 26, left: 48 },
+    grid: { top: 48, right: 54, bottom: 26, left: 48 },
     xAxis: {
       type: 'category',
       data: times,
@@ -325,7 +325,7 @@ function downloadReport() {
 </script>
 
 <template>
-  <section class="grid gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+  <section class="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
     <!-- Header -->
     <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-soft)] pb-4">
       <div class="grid gap-1">
@@ -417,12 +417,12 @@ function downloadReport() {
     </div>
 
     <!-- ECharts Grid -->
-    <div v-if="cases.length > 0" class="grid gap-4 lg:grid-cols-2">
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+    <div v-if="cases.length > 0" class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <h3 class="mb-2 text-xs font-semibold text-[var(--fg-2)]">吞吐 &amp; QPS vs 并发用例</h3>
         <BenchChart :option="throughputOption" height="260px" />
       </div>
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <h3 class="mb-2 text-xs font-semibold text-[var(--fg-2)]">TTFT &amp; TPOT 延迟 vs 并发用例</h3>
         <BenchChart :option="latencyOption" height="260px" />
       </div>
@@ -430,7 +430,7 @@ function downloadReport() {
 
     <div
       v-if="run.hardware_samples && run.hardware_samples.length > 0"
-      class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5"
+      class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5"
     >
       <div class="mb-2 flex items-center justify-between">
         <h3 class="text-xs font-semibold text-[var(--fg-2)]">压测期间目标卡硬件负载曲线</h3>
@@ -442,7 +442,7 @@ function downloadReport() {
     </div>
 
     <!-- Detailed Metrics Table -->
-    <div v-if="cases.length > 0" class="overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]">
+    <div v-if="cases.length > 0" class="min-w-0 overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-[var(--border-soft)] text-[var(--muted)]">
           <tr>
@@ -480,7 +480,7 @@ function downloadReport() {
     </div>
 
     <!-- Markdown Report Preview -->
-    <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-4">
+    <div class="min-w-0 overflow-hidden rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-4">
       <div class="mb-3 flex items-center justify-between">
         <div class="flex items-center gap-2 text-xs font-semibold text-[var(--fg-2)]">
           <FileText :size="14" />

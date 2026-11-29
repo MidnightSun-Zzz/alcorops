@@ -5,6 +5,7 @@ import * as api from '@/api/client'
 import type {
   AppSummary,
   BenchCaseSpec,
+  BenchPreset,
   BenchPresetsResponse,
   BenchRunDetail,
   InstanceSummary,
@@ -17,7 +18,6 @@ import { accelDisplay, formatDeviceLabel } from '@/utils/format'
 
 const emit = defineEmits<{
   started: [run: BenchRunDetail]
-  cancelForm: []
 }>()
 
 const cluster = useClusterStore()
@@ -48,6 +48,16 @@ const presetsResp = ref<BenchPresetsResponse | null>(null)
 const presetsErr = ref('')
 const starting = ref(false)
 
+const PRESET_ZH_DESC: Record<string, string> = {
+  smoke: '快速连通性与基础生成验证',
+  'concurrency-matrix': '标准多并发吞吐与延迟梯度摸底',
+  'long-context': '长上下文首字延迟与显存压测',
+}
+
+function presetDescription(p: BenchPreset): string {
+  return PRESET_ZH_DESC[p.id] || p.description || p.name
+}
+
 interface InstanceOption {
   key: string
   nodeId: string
@@ -58,8 +68,16 @@ interface InstanceOption {
   modelName: string
 }
 
+const selectedNode = computed(() =>
+  cluster.nodes.find((n) => n.node.id === selectedNodeId.value) ?? null,
+)
+
+const selectedNodeAccel = computed(() =>
+  selectedNode.value?.hardware?.accelerator || selectedNode.value?.node.accelerator || '',
+)
+
 const runningInstances = computed<InstanceOption[]>(() => {
-  const no = cluster.nodes.find((n) => n.node.id === selectedNodeId.value)
+  const no = selectedNode.value
   if (!no) return []
   const out: InstanceOption[] = []
   for (const app of no.apps ?? []) {
@@ -243,37 +261,31 @@ async function submitBenchmark() {
 </script>
 
 <template>
-  <section class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-lg">
+  <section class="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-lg">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-soft)] pb-4">
       <div class="flex items-center gap-2.5">
-        <span class="grid h-8 w-8 place-items-center rounded-lg bg-[#1565BF]/18 text-[var(--accent-ink)]">
+        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#1565BF]/18 text-[var(--accent-ink)]">
           <Zap :size="16" />
         </span>
-        <div>
+        <div class="min-w-0">
           <h2 class="text-[15px] font-semibold text-[var(--fg)]">发起 EvalScope 离线压测</h2>
           <p class="text-xs text-[var(--muted)]">
-            基于节点本地 `--pull=never` 离线镜像执行多路并发压测，自动引用并脱敏实例 API Key
+            基于节点本地
+            <code class="mono rounded bg-[var(--surface-3)] px-1 py-0.5 text-[11px] text-[var(--fg-2)]">--pull=never</code>
+            离线镜像执行多路并发压测，自动引用并脱敏实例 API Key
           </p>
         </div>
       </div>
-
-      <button
-        type="button"
-        class="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
-        @click="emit('cancelForm')"
-      >
-        收起面板
-      </button>
     </div>
 
-    <div class="mt-4 grid gap-5 lg:grid-cols-2">
+    <div class="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <!-- Target Node & Instance -->
-      <div class="grid gap-4">
-        <div class="grid gap-1.5">
+      <div class="grid min-w-0 gap-4 content-start">
+        <div class="grid min-w-0 gap-1.5">
           <label class="text-xs font-medium text-[var(--fg-2)]">目标算力节点</label>
           <select
             v-model="selectedNodeId"
-            class="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#1565BF]"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#1565BF]"
           >
             <option v-for="no in onlineNodes" :key="no.node.id" :value="no.node.id">
               {{ no.node.id }} · {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ({{ no.hardware?.cards.length || no.node.gpu_count }} 卡)
@@ -301,14 +313,14 @@ async function submitBenchmark() {
           <p v-else-if="presetsErr" class="text-[11px] text-red-400">{{ presetsErr }}</p>
         </div>
 
-        <div class="grid gap-1.5">
+        <div class="grid min-w-0 gap-1.5">
           <label class="text-xs font-medium text-[var(--fg-2)]">压测目标模型实例（运行中）</label>
           <select
             v-model="selectedInstanceKey"
-            class="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#1565BF]"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#1565BF]"
           >
             <option v-for="opt in runningInstances" :key="opt.key" :value="opt.key">
-              {{ opt.key }} · {{ opt.modelName }} (:{{ opt.inst.port || '-' }}, {{ formatDeviceLabel(opt.inst.devices) }})
+              {{ opt.key }} · {{ opt.modelName }} (:{{ opt.inst.port || '-' }}, {{ formatDeviceLabel(opt.inst.devices, selectedNodeAccel) }})
             </option>
           </select>
           <p v-if="runningInstances.length === 0" class="text-xs text-amber-300">
@@ -318,22 +330,22 @@ async function submitBenchmark() {
 
         <div
           v-if="currentOption"
-          class="grid gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3 text-xs"
+          class="grid min-w-0 gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3 text-xs"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="mono font-medium text-[var(--fg)]">{{ currentOption.app.name }} #{{ currentOption.inst.instance_id }}</span>
-            <span class="inline-flex items-center gap-1 rounded-full bg-[#1565BF]/18 px-2 py-0.5 text-[11px] text-[var(--accent-ink)]">
+            <span class="mono truncate font-medium text-[var(--fg)]">{{ currentOption.app.name }} #{{ currentOption.inst.instance_id }}</span>
+            <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1565BF]/18 px-2 py-0.5 text-[11px] text-[var(--accent-ink)]">
               <Lock :size="11" />
               自动引用实例密钥 · 脱敏保护
             </span>
           </div>
           <div class="grid grid-cols-2 gap-2 text-[11.5px] text-[var(--muted)] sm:grid-cols-3">
-            <div>版本: <span class="mono text-[var(--fg-2)]">{{ currentOption.inst.version }}</span></div>
-            <div>卡位: <span class="mono text-[var(--fg-2)]">{{ currentOption.inst.devices || '-' }}</span></div>
+            <div class="truncate">版本: <span class="mono text-[var(--fg-2)]">{{ currentOption.inst.version }}</span></div>
+            <div class="truncate">卡位: <span class="mono text-[var(--fg-2)]">{{ currentOption.inst.devices || '-' }}</span></div>
             <div>健康: <span class="mono text-emerald-300">{{ currentOption.inst.health }}</span></div>
           </div>
-          <div class="flex items-center justify-between pt-1">
-            <span class="mono truncate text-[11px] text-[var(--muted)]">{{ endpointOverride || currentOption.endpoint }}</span>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span class="mono min-w-0 truncate text-[11px] text-[var(--muted)]">{{ endpointOverride || currentOption.endpoint }}</span>
             <button
               type="button"
               class="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--accent-ink)] hover:underline"
@@ -344,45 +356,45 @@ async function submitBenchmark() {
             </button>
           </div>
           <div v-if="showAdvanced" class="grid gap-2 border-t border-[var(--border-soft)] pt-2 sm:grid-cols-2">
-            <label class="grid gap-1">
+            <label class="grid min-w-0 gap-1">
               <span class="text-[11px] text-[var(--muted)]">Endpoint URL</span>
               <input
                 v-model="endpointOverride"
                 type="text"
-                class="mono h-8 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
+                class="mono h-8 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
               />
             </label>
-            <label class="grid gap-1">
+            <label class="grid min-w-0 gap-1">
               <span class="text-[11px] text-[var(--muted)]">Model Name</span>
               <input
                 v-model="modelOverride"
                 type="text"
-                class="mono h-8 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
+                class="mono h-8 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
               />
             </label>
           </div>
         </div>
 
-        <label class="grid gap-1.5">
+        <label class="grid min-w-0 gap-1.5">
           <span class="text-xs font-medium text-[var(--fg-2)]">压测备注（可选）</span>
           <input
             v-model="note"
             type="text"
             placeholder="例如：对比 vLLM vs SGLang 并发 1~32 吞吐"
-            class="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] placeholder:text-[var(--muted)]"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] placeholder:text-[var(--muted)]"
           />
         </label>
       </div>
 
       <!-- Preset / Custom Cases -->
-      <div class="grid gap-3 content-start">
+      <div class="grid min-w-0 gap-3 content-start">
         <label class="text-xs font-medium text-[var(--fg-2)]">压测预设模板 / 自定义并发矩阵</label>
-        <div class="grid gap-2 sm:grid-cols-2">
+        <div class="grid min-w-0 gap-2 sm:grid-cols-2">
           <button
             v-for="p in presetsResp?.presets ?? []"
             :key="p.id"
             type="button"
-            class="rounded-xl border p-3 text-left transition-colors"
+            class="min-w-0 rounded-xl border p-3 text-left transition-colors"
             :class="
               selectedPreset === p.id
                 ? 'border-[#1565BF] bg-[#1565BF]/14 text-[var(--fg)]'
@@ -391,17 +403,19 @@ async function submitBenchmark() {
             @click="selectedPreset = p.id"
           >
             <div class="flex items-center justify-between gap-2">
-              <span class="mono text-xs font-semibold">{{ p.id }}</span>
-              <span class="mono rounded bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+              <span class="mono truncate text-xs font-semibold">{{ p.id }}</span>
+              <span class="mono shrink-0 rounded bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
                 {{ p.cases.length }} 用例
               </span>
             </div>
-            <p class="mt-1 line-clamp-2 text-[11px] text-[var(--muted)]">{{ p.description || p.name }}</p>
+            <p class="mt-1 truncate text-[11px] text-[var(--muted)]" :title="presetDescription(p)">
+              {{ presetDescription(p) }}
+            </p>
           </button>
 
           <button
             type="button"
-            class="rounded-xl border p-3 text-left transition-colors"
+            class="min-w-0 rounded-xl border p-3 text-left transition-colors"
             :class="
               selectedPreset === 'custom'
                 ? 'border-[#1565BF] bg-[#1565BF]/14 text-[var(--fg)]'
@@ -410,19 +424,19 @@ async function submitBenchmark() {
             @click="selectedPreset = 'custom'"
           >
             <div class="flex items-center justify-between gap-2">
-              <span class="mono text-xs font-semibold">custom</span>
-              <span class="mono rounded bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+              <span class="mono truncate text-xs font-semibold">custom</span>
+              <span class="mono shrink-0 rounded bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
                 自定义
               </span>
             </div>
-            <p class="mt-1 text-[11px] text-[var(--muted)]">自由配置多组并发度、输入长度、输出长度与请求数</p>
+            <p class="mt-1 truncate text-[11px] text-[var(--muted)]">自定义并发、请求数与输入输出长度</p>
           </button>
         </div>
 
         <!-- Preset preview -->
         <div
           v-if="selectedPreset !== 'custom' && activePresetObj"
-          class="overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]"
+          class="min-w-0 overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]"
         >
           <table class="w-full text-left text-[11.5px]">
             <thead class="border-b border-[var(--border-soft)] text-[var(--muted)]">
@@ -447,56 +461,99 @@ async function submitBenchmark() {
         </div>
 
         <!-- Custom matrix editor -->
-        <div v-if="selectedPreset === 'custom'" class="grid gap-2.5 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3">
-          <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <label class="grid gap-1 sm:col-span-2">
-              <span class="text-[10.5px] text-[var(--muted)]">并发梯度</span>
-              <input v-model="customParallelList" type="text" class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]" />
+        <div
+          v-if="selectedPreset === 'custom'"
+          class="grid min-w-0 gap-2.5 overflow-hidden rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3"
+        >
+          <div class="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
+            <label class="grid min-w-0 gap-1">
+              <span class="truncate text-[10.5px] text-[var(--muted)]">并发梯度</span>
+              <input
+                v-model="customParallelList"
+                type="text"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
+              />
             </label>
-            <label class="grid gap-1">
-              <span class="text-[10.5px] text-[var(--muted)]">请求数</span>
-              <input v-model.number="customNum" type="number" min="1" class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]" />
+            <label class="grid min-w-0 gap-1">
+              <span class="truncate text-[10.5px] text-[var(--muted)]">请求数</span>
+              <input
+                v-model.number="customNum"
+                type="number"
+                min="1"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
+              />
             </label>
-            <label class="grid gap-1">
-              <span class="text-[10.5px] text-[var(--muted)]">输入 Tok</span>
-              <input v-model.number="customInLen" type="number" min="1" class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]" />
+            <label class="grid min-w-0 gap-1">
+              <span class="truncate text-[10.5px] text-[var(--muted)]">输入 Tok</span>
+              <input
+                v-model.number="customInLen"
+                type="number"
+                min="1"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
+              />
             </label>
-            <label class="grid gap-1">
-              <span class="text-[10.5px] text-[var(--muted)]">输出 Tok</span>
-              <input v-model.number="customOutLen" type="number" min="1" class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]" />
+            <label class="grid min-w-0 gap-1">
+              <span class="truncate text-[10.5px] text-[var(--muted)]">输出 Tok</span>
+              <input
+                v-model.number="customOutLen"
+                type="number"
+                min="1"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--fg)]"
+              />
             </label>
           </div>
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              class="rounded border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+              class="rounded border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
               @click="generateCasesFromMatrix"
             >
               按梯度生成用例
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--accent-ink)] hover:bg-[var(--surface-2)]"
+              class="inline-flex items-center gap-1 rounded border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] hover:bg-[var(--surface-2)]"
               @click="addCustomRow"
             >
               <Plus :size="12" /> 新增一行
             </button>
           </div>
-          <div class="grid gap-1.5">
+          <div class="grid min-w-0 gap-1.5">
+            <div class="grid grid-cols-[26px_repeat(4,minmax(0,1fr))_28px] items-center gap-1.5 text-[10.5px] text-[var(--muted)]">
+              <span>#</span>
+              <span>并发</span>
+              <span>请求数</span>
+              <span>输入 Tok</span>
+              <span>输出 Tok</span>
+              <span />
+            </div>
             <div
               v-for="(c, idx) in customCases"
               :key="idx"
-              class="grid grid-cols-[auto_1fr_1fr_1fr_1fr_auto] items-center gap-1.5 text-xs"
+              class="grid grid-cols-[26px_repeat(4,minmax(0,1fr))_28px] items-center gap-1.5 text-xs"
             >
-              <span class="mono w-6 text-[11px] text-[var(--muted)]">C{{ idx + 1 }}</span>
-              <input v-model.number="c.parallel" type="number" min="1" max="512" title="并发" class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs" />
-              <input v-model.number="c.number" type="number" min="1" title="请求数" class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs" />
+              <span class="mono text-[11px] text-[var(--muted)]">C{{ idx + 1 }}</span>
+              <input
+                v-model.number="c.parallel"
+                type="number"
+                min="1"
+                max="512"
+                title="并发"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs text-[var(--fg)]"
+              />
+              <input
+                v-model.number="c.number"
+                type="number"
+                min="1"
+                title="请求数"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs text-[var(--fg)]"
+              />
               <input
                 v-model.number="c.min_prompt_length"
                 type="number"
                 min="1"
                 title="输入长度"
-                class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs text-[var(--fg)]"
                 @change="c.max_prompt_length = c.min_prompt_length"
               />
               <input
@@ -504,12 +561,12 @@ async function submitBenchmark() {
                 type="number"
                 min="1"
                 title="输出长度"
-                class="mono h-7 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs"
+                class="mono h-7 w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs text-[var(--fg)]"
                 @change="c.min_tokens = c.max_tokens"
               />
               <button
                 type="button"
-                class="grid h-7 w-7 place-items-center rounded text-[var(--muted)] hover:bg-red-500/15 hover:text-red-300"
+                class="grid h-7 w-7 place-items-center rounded text-[var(--muted)] hover:bg-red-500/15 hover:text-red-300 disabled:opacity-35"
                 :disabled="customCases.length <= 1"
                 @click="removeCustomRow(idx)"
               >

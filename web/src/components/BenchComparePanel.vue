@@ -47,7 +47,7 @@ function buildSeriesOption(
       type: 'scroll',
       textStyle: { color: '#C7C7D1', fontSize: 11 },
     },
-    grid: { top: 38, right: 20, bottom: 26, left: 52 },
+    grid: { top: 52, right: 20, bottom: 26, left: 52 },
     xAxis: {
       type: 'category',
       data: parallels.value.map((p) => `P=${p}`),
@@ -96,12 +96,12 @@ const hardwareCompareOption = computed<EChartsCoreOption>(() => ({
     textStyle: { color: '#FAFAFA', fontSize: 12 },
   },
   legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
-  grid: { top: 36, right: 44, bottom: 28, left: 48 },
+  grid: { top: 48, right: 44, bottom: 34, left: 48 },
   xAxis: {
     type: 'category',
     data: props.runs.map((r) => runLabel(r)),
     axisLine: { lineStyle: { color: '#26262E' } },
-    axisLabel: { color: '#8E8E9C', fontSize: 10 },
+    axisLabel: { color: '#8E8E9C', fontSize: 10, interval: 0, width: 160, overflow: 'truncate' },
   },
   yAxis: [
     {
@@ -167,7 +167,7 @@ function bestTTFTForParallel(p: number): number {
 </script>
 
 <template>
-  <section class="grid gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+  <section class="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-soft)] pb-4">
       <div class="flex items-center gap-2.5">
         <span class="grid h-8 w-8 place-items-center rounded-lg bg-[#1565BF]/18 text-[var(--accent-ink)]">
@@ -209,27 +209,27 @@ function bestTTFTForParallel(p: number): number {
     </div>
 
     <!-- Comparison Charts -->
-    <div class="grid gap-4 lg:grid-cols-2">
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+    <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <h3 class="mb-2 text-xs font-semibold text-[var(--fg-2)]">输出吞吐对比 (Out Tok/s vs 并发)</h3>
         <BenchChart :option="throughputCompareOption" height="250px" />
       </div>
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <h3 class="mb-2 text-xs font-semibold text-[var(--fg-2)]">首字延迟对比 (TTFT Avg vs 并发)</h3>
         <BenchChart :option="ttftCompareOption" height="250px" />
       </div>
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <h3 class="mb-2 text-xs font-semibold text-[var(--fg-2)]">单 Token 延迟对比 (TPOT ms vs 并发)</h3>
         <BenchChart :option="tpotCompareOption" height="250px" />
       </div>
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <h3 class="mb-2 text-xs font-semibold text-[var(--fg-2)]">硬件资源峰值对比</h3>
         <BenchChart :option="hardwareCompareOption" height="250px" />
       </div>
     </div>
 
     <!-- Concurrency Matrix Table -->
-    <div class="overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]">
+    <div class="min-w-0 overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-[var(--border-soft)] text-[var(--muted)]">
           <tr>

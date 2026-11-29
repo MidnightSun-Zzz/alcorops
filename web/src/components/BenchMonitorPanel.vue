@@ -97,7 +97,7 @@ const hardwareOption = computed<EChartsCoreOption>(() => {
       top: 0,
       textStyle: { color: '#C7C7D1', fontSize: 11 },
     },
-    grid: { top: 34, right: 52, bottom: 26, left: 46 },
+    grid: { top: 48, right: 52, bottom: 26, left: 46 },
     xAxis: {
       type: 'category',
       data: times,
@@ -258,7 +258,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="grid gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+  <section class="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
     <!-- Top Progress Header -->
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-soft)] pb-4">
       <div class="grid gap-1">
@@ -309,8 +309,8 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Live Hardware Curve + Logs -->
-    <div class="grid gap-4 lg:grid-cols-2">
-      <div class="rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+    <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div class="min-w-0 rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <div class="mb-2 flex items-center justify-between">
           <h3 class="text-xs font-semibold text-[var(--fg-2)]">
             目标卡实时硬件负载 ({{ targetIndices.length > 0 ? `卡 ${targetIndices.join(',')}` : '全卡' }})
@@ -320,7 +320,7 @@ onBeforeUnmount(() => {
         <BenchChart :option="hardwareOption" height="250px" />
       </div>
 
-      <div class="flex flex-col rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
+      <div class="flex min-w-0 flex-col rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)] p-3.5">
         <div class="mb-2 flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg-2)]">
             <Terminal :size="13" />
@@ -363,7 +363,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Completed Cases Preview -->
-    <div v-if="completedCases.length > 0" class="overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]">
+    <div v-if="completedCases.length > 0" class="min-w-0 overflow-x-auto rounded-xl border border-[var(--border-soft)] bg-[var(--bg-elev)]">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-[var(--border-soft)] text-[var(--muted)]">
           <tr>
