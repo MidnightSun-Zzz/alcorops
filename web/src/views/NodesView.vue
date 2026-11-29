@@ -342,6 +342,26 @@ async function copyManualGuide(no: NodeOverview) {
   toast.push(ok ? 'success' : 'error', ok ? '已复制手工离线装机命令' : '复制失败')
 }
 
+function nodeStatusLabel(no: NodeOverview): string {
+  if (no.node.status === 'maintenance') return 'maintenance'
+  if (no.node.status === 'online' || no.online) return 'online'
+  return 'offline'
+}
+
+function nodeStatusDotClass(no: NodeOverview): string {
+  const status = nodeStatusLabel(no)
+  if (status === 'maintenance') return 'bg-amber-400'
+  if (status === 'online') return 'bg-emerald-400'
+  return 'bg-red-400'
+}
+
+function nodeStatusBadgeClass(no: NodeOverview): string {
+  const status = nodeStatusLabel(no)
+  if (status === 'maintenance') return 'border-amber-500/35 bg-amber-500/12 text-amber-300'
+  if (status === 'online') return 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+  return 'border-red-500/35 bg-red-500/12 text-red-400'
+}
+
 onMounted(() => {
   cluster.startStream()
   if (!cluster.overview) {
@@ -441,7 +461,7 @@ onBeforeUnmount(() => {
             <div class="flex flex-wrap items-center gap-2">
               <span
                 class="h-2 w-2 shrink-0 rounded-full"
-                :class="no.node.status === 'maintenance' ? 'bg-amber-400' : no.online ? 'bg-emerald-400' : 'border border-[var(--muted)]'"
+                :class="nodeStatusDotClass(no)"
               />
               <span class="mono truncate text-[15px] font-semibold text-[var(--fg)]">
                 {{ no.node.display_name || no.node.id }}
@@ -452,8 +472,11 @@ onBeforeUnmount(() => {
               >
                 {{ no.node.id }}
               </span>
-              <span class="mono rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">
-                {{ no.node.status }}
+              <span
+                class="mono rounded border px-1.5 py-0.5 text-[10.5px]"
+                :class="nodeStatusBadgeClass(no)"
+              >
+                {{ nodeStatusLabel(no) }}
               </span>
             </div>
             <p class="mono mt-1 truncate text-xs text-[var(--muted)]">
