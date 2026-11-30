@@ -27,22 +27,52 @@ import (
 
 const fixtureHostFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
-func generateEphemeralTestPEM(t *testing.T, passphrase string) string {
+func writeEphemeralSSHKey(t *testing.T) (string, ssh.PublicKey) {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var block *pem.Block
-	if passphrase != "" {
-		block, err = ssh.MarshalPrivateKeyWithPassphrase(priv, "test-only", []byte(passphrase))
-	} else {
-		block, err = ssh.MarshalPrivateKey(priv, "test-only")
-	}
+	block, err := ssh.MarshalPrivateKey(privateKey, "test-only")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(pem.EncodeToMemory(block))
+	path := filepath.Join(t.TempDir(), "test_ssh_key")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := ssh.NewPublicKey(privateKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, publicKey
+}
+
+func TestBootstrapSSHAuthLoadsOnlyProtectedKeyFile(t *testing.T) {
+	keyFile, _ := writeEphemeralSSHKey(t)
+	for name, path := range map[string]string{
+		"unconfigured": "",
+		"directory":    filepath.Dir(keyFile),
+		"missing":      keyFile + ".missing",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := bootstrapSSHAuth("key", "", path, "ALCOROPS_SSH_KEY_FILE"); err == nil {
+				t.Fatal("invalid key location was accepted")
+			}
+		})
+	}
+	if err := os.Chmod(keyFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bootstrapSSHAuth("key", "", keyFile, "ALCOROPS_SSH_KEY_FILE"); err == nil {
+		t.Fatal("a key readable by other users was accepted")
+	}
+	if err := os.Chmod(keyFile, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bootstrapSSHAuth("key", "", keyFile, "ALCOROPS_SSH_KEY_FILE"); err != nil {
+		t.Fatalf("read-only managed key was rejected: %v", err)
+	}
 }
 
 func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
@@ -69,8 +99,7 @@ func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
 
 	svc := New(st, hub.New())
 	svc.AgentBinaryPath = fakeBin
-	testPEM := generateEphemeralTestPEM(t, "should-never-appear")
-	testPlainPEM := generateEphemeralTestPEM(t, "")
+	svc.SSHKeyFile, _ = writeEphemeralSSHKey(t)
 
 	// 1. Invalid auth_method
 	err = svc.ValidateBootstrapRequest(node, &protocol.BootstrapNodeRequest{
@@ -95,18 +124,6 @@ func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
 		t.Fatal("expected error for non-ws/wss server_ws_url")
 	}
 
-	// 3. Invalid private key
-	err = svc.ValidateBootstrapRequest(node, &protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "key",
-		PrivateKey:      "NOT-A-KEY",
-		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
-		RotateToken:     true,
-	})
-	if err == nil {
-		t.Fatal("expected error for invalid private key")
-	}
-
 	// 4. Wrong agent_token without rotate_token
 	err = svc.ValidateBootstrapRequest(node, &protocol.BootstrapNodeRequest{
 		HostFingerprint: fixtureHostFingerprint,
@@ -119,29 +136,18 @@ func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
 		t.Fatal("expected error for mismatched agent_token")
 	}
 
-	// 5. Valid encrypted key auth + rotate_token
+	// Key authentication uses the preconfigured file instead of the request body.
 	reqKey := protocol.BootstrapNodeRequest{
 		HostFingerprint: fixtureHostFingerprint,
 		AuthMethod:      "key",
-		PrivateKey:      testPEM,
-		Passphrase:      "should-never-appear",
 		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
 		RotateToken:     true,
 	}
 	if err := svc.ValidateBootstrapRequest(node, &reqKey); err != nil {
-		t.Fatalf("expected valid encrypted key bootstrap request, got: %v", err)
+		t.Fatal(err)
 	}
-
-	// 5b. Valid unencrypted key auth + rotate_token
-	reqPlainKey := protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "key",
-		PrivateKey:      testPlainPEM,
-		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
-		RotateToken:     true,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &reqPlainKey); err != nil {
-		t.Fatalf("expected valid unencrypted key bootstrap request, got: %v", err)
+	if _, err := svc.prepareBootstrapSSH(reqKey); err != nil {
+		t.Fatalf("expected valid managed key bootstrap configuration, got: %v", err)
 	}
 
 	// 6. Valid password auth + matching existing token
@@ -163,7 +169,7 @@ func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
 	} {
 		b, _ := json.Marshal(sanitized)
 		text := string(b)
-		for _, secret := range []string{"BEGIN OPENSSH", "should-never-appear", "super-secret-password-999", rawToken} {
+		for _, secret := range []string{"BEGIN OPENSSH", svc.SSHKeyFile, "super-secret-password-999", rawToken} {
 			if strings.Contains(text, secret) {
 				t.Fatalf("sanitized payload leaked secret %q: %s", secret, text)
 			}
@@ -394,7 +400,7 @@ func TestValidateBootstrapRequestJumpHostAndSecretHygiene(t *testing.T) {
 	}
 	svc := New(st, hub.New())
 	svc.AgentBinaryPath = fakeBin
-	jumpPEM := generateEphemeralTestPEM(t, "jump-secret-phrase")
+	svc.JumpSSHKeyFile, _ = writeEphemeralSSHKey(t)
 
 	// 1. Inherits jump host/port/user when JumpHost omitted and DisableJump is false
 	reqInherit := protocol.BootstrapNodeRequest{
@@ -438,8 +444,6 @@ func TestValidateBootstrapRequestJumpHostAndSecretHygiene(t *testing.T) {
 		JumpPort:        22,
 		JumpUser:        "root",
 		JumpAuthMethod:  "key",
-		JumpPrivateKey:  jumpPEM,
-		JumpPassphrase:  "jump-secret-phrase",
 		JumpPassword:    "jump-extra-secret",
 		ServerWSURL:     "ws://192.0.2.7:18080/api/v1/agent/connect",
 		RotateToken:     true,
@@ -447,9 +451,12 @@ func TestValidateBootstrapRequestJumpHostAndSecretHygiene(t *testing.T) {
 	if err := svc.ValidateBootstrapRequest(node, &reqJumpKey); err != nil {
 		t.Fatalf("expected independent jump key valid, got: %v", err)
 	}
+	if _, err := svc.prepareBootstrapSSH(reqJumpKey); err != nil {
+		t.Fatalf("expected configured jump key, got: %v", err)
+	}
 	sanitizedBytes, _ := json.Marshal(sanitizeBootstrapPayload(reqJumpKey))
 	sanitizedText := string(sanitizedBytes)
-	for _, secret := range []string{"target-secret-pass", "BEGIN OPENSSH", "jump-secret-phrase", "jump-extra-secret"} {
+	for _, secret := range []string{"target-secret-pass", "BEGIN OPENSSH", svc.JumpSSHKeyFile, "jump-extra-secret"} {
 		if strings.Contains(sanitizedText, secret) {
 			t.Fatalf("sanitized payload leaked jump secret %q: %s", secret, sanitizedText)
 		}
@@ -573,12 +580,17 @@ func startMockSSHServer(t *testing.T, cfg *ssh.ServerConfig, onExec func(cmd str
 }
 
 func TestDialBootstrapSSHViaJumpHost(t *testing.T) {
-	targetPEM := generateEphemeralTestPEM(t, "")
-	targetSigner, err := ssh.ParsePrivateKey([]byte(targetPEM))
-	if err != nil {
-		t.Fatal(err)
+	svc := New(nil, nil)
+	targetKey, targetPub := writeEphemeralSSHKey(t)
+	jumpKey, jumpPub := writeEphemeralSSHKey(t)
+	svc.SSHKeyFile, svc.JumpSSHKeyFile = targetKey, jumpKey
+	dial := func(ctx context.Context, req protocol.BootstrapNodeRequest) (*ssh.Client, func(), error) {
+		config, err := svc.prepareBootstrapSSH(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		return dialBootstrapSSH(ctx, req, config)
 	}
-	targetPub := targetSigner.PublicKey()
 
 	targetAddr, targetFingerprint := startMockSSHServer(t, &ssh.ServerConfig{
 		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
@@ -592,11 +604,11 @@ func TestDialBootstrapSSHViaJumpHost(t *testing.T) {
 	}, false)
 
 	jumpAddr, jumpFingerprint := startMockSSHServer(t, &ssh.ServerConfig{
-		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-			if c.User() == "jumpops" && string(pass) == "jump-secret" {
+		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
+			if c.User() == "jumpops" && string(pub.Marshal()) == string(jumpPub.Marshal()) {
 				return &ssh.Permissions{}, nil
 			}
-			return nil, fmt.Errorf("unauthorized jump user/pass")
+			return nil, fmt.Errorf("unauthorized jump key")
 		},
 	}, nil, true)
 
@@ -613,14 +625,12 @@ func TestDialBootstrapSSHViaJumpHost(t *testing.T) {
 		SSHPort:         tPort,
 		SSHUser:         "root",
 		AuthMethod:      "key",
-		PrivateKey:      targetPEM,
 		JumpHost:        jHost,
 		JumpPort:        jPort,
 		JumpUser:        "jumpops",
-		JumpAuthMethod:  "password",
-		JumpPassword:    "jump-secret",
+		JumpAuthMethod:  "key",
 	}
-	cli, closeFn, err := dialBootstrapSSH(t.Context(), req)
+	cli, closeFn, err := dial(t.Context(), req)
 	if err != nil {
 		t.Fatalf("dialBootstrapSSH via jump host failed: %v", err)
 	}
@@ -636,12 +646,12 @@ func TestDialBootstrapSSHViaJumpHost(t *testing.T) {
 
 	bad := req
 	bad.JumpFingerprint = targetFingerprint
-	if _, _, err := dialBootstrapSSH(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
+	if _, _, err := dial(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
 		t.Fatalf("first hop should reject the wrong fingerprint: %v", err)
 	}
 	bad = req
 	bad.HostFingerprint = jumpFingerprint
-	if _, _, err := dialBootstrapSSH(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
+	if _, _, err := dial(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
 		t.Fatalf("second hop should reject the wrong fingerprint: %v", err)
 	}
 
@@ -660,7 +670,7 @@ func TestDialBootstrapSSHViaJumpHost(t *testing.T) {
 	req.SSHPort = silent.Addr().(*net.TCPAddr).Port
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()
-	if _, _, err := dialBootstrapSSH(ctx, req); err == nil || !strings.Contains(err.Error(), "handshake target") || ctx.Err() == nil {
+	if _, _, err := dial(ctx, req); err == nil || !strings.Contains(err.Error(), "handshake target") || ctx.Err() == nil {
 		t.Fatalf("second-hop SSH handshake should terminate with the task context: %v", err)
 	}
 

@@ -32,6 +32,8 @@ type Service struct {
 	Store           *store.Store
 	Hub             *hub.Hub
 	AgentBinaryPath string
+	SSHKeyFile      string
+	JumpSSHKeyFile  string
 	inflightMu      sync.Mutex
 	inflight        map[string]inflightAction
 	benchMu         sync.Mutex

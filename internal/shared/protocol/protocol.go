@@ -283,16 +283,12 @@ type BootstrapNodeRequest struct {
 	SSHPort         int    `json:"ssh_port,omitempty"`
 	SSHUser         string `json:"ssh_user,omitempty"`
 	AuthMethod      string `json:"auth_method"` // "key" | "password"
-	PrivateKey      string `json:"private_key,omitempty"`
-	Passphrase      string `json:"passphrase,omitempty"`
 	Password        string `json:"password,omitempty"`
 	JumpHost        string `json:"jump_host,omitempty"`
 	JumpPort        int    `json:"jump_port,omitempty"`
 	JumpUser        string `json:"jump_user,omitempty"`
 	DisableJump     bool   `json:"disable_jump,omitempty"`
 	JumpAuthMethod  string `json:"jump_auth_method,omitempty"` // "" | "same" | "key" | "password"
-	JumpPrivateKey  string `json:"jump_private_key,omitempty"`
-	JumpPassphrase  string `json:"jump_passphrase,omitempty"`
 	JumpPassword    string `json:"jump_password,omitempty"`
 	ServerWSURL     string `json:"server_ws_url"`
 	AgentToken      string `json:"agent_token,omitempty"`

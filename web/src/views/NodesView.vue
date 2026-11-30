@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Copy,
   Loader2,
+  PackageMinus,
   Pencil,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -87,16 +89,12 @@ const bootstrapForm = reactive({
   host_fingerprint: '',
   jump_fingerprint: '',
   auth_method: 'key' as 'key' | 'password',
-  private_key: '',
-  passphrase: '',
   password: '',
   use_jump: false,
   jump_host: '',
   jump_port: 22,
   jump_user: 'root',
   jump_auth_method: 'same' as 'same' | 'key' | 'password',
-  jump_private_key: '',
-  jump_passphrase: '',
   jump_password: '',
   server_ws_url: '',
   agent_token: '',
@@ -139,6 +137,44 @@ function startUpgrade(no: NodeOverview) {
     openUpgradeModal(no)
   } else {
     openBootstrapModal(no, 'upgrade')
+  }
+}
+
+const agentActionIcons = {
+  upgrade: ArrowUpCircle,
+  guide: Terminal,
+  install: UploadCloud,
+  reinstall: RotateCcw,
+  uninstall: PackageMinus,
+}
+
+type NodeAgentAction = keyof typeof agentActionIcons
+
+function agentActions(no: NodeOverview): NodeAgentAction[] {
+  const actions: NodeAgentAction[] = []
+  if (no.agent_upgrade_available && no.agent_target_version) {
+    actions.push('upgrade')
+  }
+  actions.push('guide', hasInstalledAgent(no) ? 'reinstall' : 'install')
+  if (!no.node.agent_uninstalled) {
+    actions.push('uninstall')
+  }
+  return actions
+}
+
+function agentActionHint(action: NodeAgentAction, no: NodeOverview): string {
+  if (action === 'upgrade') return `升级 Agent · 可更新至 ${no.agent_target_version}`
+  if (action === 'guide') return '手工安装指引'
+  return operationLabels[action]
+}
+
+function runAgentAction(no: NodeOverview, action: NodeAgentAction) {
+  if (action === 'guide') {
+    manualGuideNode.value = no
+  } else if (action === 'upgrade') {
+    startUpgrade(no)
+  } else {
+    openBootstrapModal(no, action)
   }
 }
 
@@ -318,16 +354,12 @@ function openBootstrapModal(no: NodeOverview, operation: AgentSSHOperation = 'in
   bootstrapForm.ssh_port = no.node.ssh_port || 22
   bootstrapForm.ssh_user = no.node.ssh_user || 'root'
   bootstrapForm.auth_method = 'key'
-  bootstrapForm.private_key = ''
-  bootstrapForm.passphrase = ''
   bootstrapForm.password = ''
   bootstrapForm.use_jump = Boolean(no.node.jump_host)
   bootstrapForm.jump_host = no.node.jump_host || ''
   bootstrapForm.jump_port = no.node.jump_port || 22
   bootstrapForm.jump_user = no.node.jump_user || no.node.ssh_user || 'root'
   bootstrapForm.jump_auth_method = 'same'
-  bootstrapForm.jump_private_key = ''
-  bootstrapForm.jump_passphrase = ''
   bootstrapForm.jump_password = ''
   bootstrapForm.server_ws_url = defaultServerWSURL()
   const knownToken = createdTokenInfo.value?.nodeId === no.node.id ? createdTokenInfo.value.token : ''
@@ -344,11 +376,7 @@ function closeBootstrapModal() {
   if (bootstrapBusy.value) return
   stopBootstrapPoll()
   bootstrapOpen.value = false
-  bootstrapForm.private_key = ''
-  bootstrapForm.passphrase = ''
   bootstrapForm.password = ''
-  bootstrapForm.jump_private_key = ''
-  bootstrapForm.jump_passphrase = ''
   bootstrapForm.jump_password = ''
   bootstrapForm.agent_token = ''
 }
@@ -370,19 +398,12 @@ async function handleBootstrapSubmit() {
       ssh_port: Number(bootstrapForm.ssh_port) || 22,
       ssh_user: bootstrapForm.ssh_user.trim() || 'root',
       auth_method: bootstrapForm.auth_method,
-      private_key: bootstrapForm.auth_method === 'key' ? bootstrapForm.private_key : undefined,
-      passphrase: bootstrapForm.auth_method === 'key' && bootstrapForm.passphrase ? bootstrapForm.passphrase : undefined,
       password: bootstrapForm.auth_method === 'password' ? bootstrapForm.password : undefined,
       jump_host: useJump ? bootstrapForm.jump_host.trim() : undefined,
       jump_port: useJump ? Number(bootstrapForm.jump_port) || 22 : undefined,
       jump_user: useJump ? bootstrapForm.jump_user.trim() || bootstrapForm.ssh_user.trim() || 'root' : undefined,
       disable_jump: Boolean(bootstrapTargetNode.value.node.jump_host) && !useJump,
       jump_auth_method: useJump ? bootstrapForm.jump_auth_method : undefined,
-      jump_private_key: useJump && bootstrapForm.jump_auth_method === 'key' ? bootstrapForm.jump_private_key : undefined,
-      jump_passphrase:
-        useJump && bootstrapForm.jump_auth_method === 'key' && bootstrapForm.jump_passphrase
-          ? bootstrapForm.jump_passphrase
-          : undefined,
       jump_password: useJump && bootstrapForm.jump_auth_method === 'password' ? bootstrapForm.jump_password : undefined,
       server_ws_url: configure ? bootstrapForm.server_ws_url.trim() : undefined,
       agent_token: configure && !bootstrapForm.rotate_token ? bootstrapForm.agent_token.trim() : undefined,
@@ -393,11 +414,7 @@ async function handleBootstrapSubmit() {
       use_sudo: bootstrapForm.use_sudo,
     })
     bootstrapTask.value = resp.task
-    bootstrapForm.private_key = ''
-    bootstrapForm.passphrase = ''
     bootstrapForm.password = ''
-    bootstrapForm.jump_private_key = ''
-    bootstrapForm.jump_passphrase = ''
     bootstrapForm.jump_password = ''
 
     const poll = async () => {
@@ -653,7 +670,7 @@ onBeforeUnmount(() => {
       <div
         v-for="no in nodesList"
         :key="no.node.id"
-        class="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        class="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
       >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
@@ -716,71 +733,52 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="mono grid grid-cols-2 gap-2 rounded-xl border border-[var(--border-soft)] bg-[var(--surface-2)] p-3 text-[11.5px] text-[var(--fg-2)]">
-          <div>硬件：{{ accelFullLabel(no.hardware?.accelerator || no.node.accelerator) }} ×{{ no.hardware?.cards.length || no.node.gpu_count }}</div>
-          <div class="min-w-0 break-all">
-            Agent：{{ no.node.agent_uninstalled ? '已卸载' : no.node.agent_version || '待接入' }}
-            <span
-              v-if="no.agent_update_available"
-              role="img"
-              aria-label="有可用更新"
-              title="有可用更新"
-              class="ml-1 inline-block size-1.5 rounded-full bg-[var(--accent-ink)] align-middle"
-            />
-            <div v-if="!no.online && hasInstalledAgent(no) && no.node.last_seen_at" class="text-[10px] text-[var(--muted)]">
-              上次上报 {{ new Date(no.node.last_seen_at).toLocaleString() }}
-            </div>
-          </div>
-          <div>显存：{{ mibToGiB(no.hardware?.total_vram_used_mib || 0) }} / {{ mibToGiB(no.hardware?.total_vram_total_mib || no.node.gpu_count * no.node.gpu_vram_mib, 0) }} GiB</div>
+        <div class="mono flex min-w-0 flex-wrap gap-x-4 gap-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-[11.5px] text-[var(--fg-2)]">
+          <div>硬件：{{ accelFullLabel(no.hardware?.accelerator || no.node.accelerator) }} ×{{ no.hardware?.cards.length || 0 }}</div>
+          <div>显存：{{ mibToGiB(no.hardware?.total_vram_used_mib || 0) }} / {{ mibToGiB(no.hardware?.total_vram_total_mib || 0) }} GiB</div>
           <div>服务数：{{ no.apps?.length ?? 0 }}</div>
-          <div class="col-span-2 truncate text-[10.5px] text-[var(--muted)]" :title="`${no.node.apps_root} | ${no.node.models_root} | ${no.node.bench_root}`">
+          <div class="min-w-0 basis-full truncate text-[10.5px] text-[var(--muted)]" :title="`${no.node.apps_root} | ${no.node.models_root} | ${no.node.bench_root}`">
             目录：{{ no.node.apps_root }} · {{ no.node.models_root }}
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-soft)] pt-2.5">
-          <button
-            v-if="no.agent_upgrade_available"
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1565BF]/55 bg-[#1565BF]/18 px-3 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[#1565BF]/30"
-            @click="startUpgrade(no)"
-          >
-            <ArrowUpCircle :size="13" />
-            <span>升级 Agent</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
-            @click="manualGuideNode = no"
-          >
-            <Terminal :size="13" />
-            <span>手工安装指引</span>
-          </button>
-          <button
-            v-if="!hasInstalledAgent(no)"
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1565BF]/55 bg-[#1565BF]/18 px-3 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[#1565BF]/30"
-            @click="openBootstrapModal(no, 'install')"
-          >
-            <UploadCloud :size="13" />
-            <span>安装 Agent</span>
-          </button>
-          <button
-            v-else
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
-            @click="openBootstrapModal(no, 'reinstall')"
-          >
-            重新安装 Agent
-          </button>
-          <button
-            v-if="!no.node.agent_uninstalled"
-            type="button"
-            class="inline-flex h-8 items-center rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-red-500/10 hover:text-red-200"
-            @click="openBootstrapModal(no, 'uninstall')"
-          >
-            卸载 Agent
-          </button>
+        <div class="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-t border-[var(--border-soft)] pt-2.5">
+          <div role="group" aria-label="Agent 操作" class="flex flex-wrap gap-1.5">
+            <button
+              v-for="action in agentActions(no)"
+              :key="action"
+              type="button"
+              :aria-label="agentActionHint(action, no)"
+              class="group relative inline-grid size-8 place-items-center rounded-lg border transition-colors"
+              :class="{
+                'border-[#1565BF]/55 bg-[#1565BF]/18 text-[var(--accent-ink)] hover:bg-[#1565BF]/30': action === 'upgrade' || action === 'install',
+                'border-[var(--border)] text-[var(--fg-2)] hover:bg-[var(--surface-2)]': action === 'guide' || action === 'reinstall',
+                'border-[var(--border)] text-[var(--fg-2)] hover:border-red-500/35 hover:bg-red-500/10 hover:text-red-300': action === 'uninstall',
+              }"
+              @click="runAgentAction(no, action)"
+            >
+              <component :is="agentActionIcons[action]" :size="15" aria-hidden="true" />
+              <span
+                v-if="action === 'upgrade'"
+                aria-hidden="true"
+                class="absolute right-1 top-1 size-1.5 rounded-full bg-[var(--accent-ink)]"
+              />
+              <span
+                aria-hidden="true"
+                class="pointer-events-none invisible absolute bottom-full left-0 z-10 mb-1.5 w-max max-w-56 whitespace-normal rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-2 py-1 text-left text-xs leading-snug text-[var(--fg)] group-hover:visible group-focus-visible:visible"
+              >
+                {{ agentActionHint(action, no) }}
+              </span>
+            </button>
+          </div>
+          <div class="mono ml-auto min-w-0 text-right text-[11.5px] text-[var(--fg-2)]">
+            <div class="break-all">
+              Agent {{ no.node.agent_uninstalled ? '已卸载' : no.node.agent_version || '待接入' }}
+            </div>
+            <div v-if="!no.online && hasInstalledAgent(no) && no.node.last_seen_at" class="text-[10px] text-[var(--muted)]">
+              上次上报 {{ new Date(no.node.last_seen_at).toLocaleString() }}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1027,7 +1025,7 @@ onBeforeUnmount(() => {
               <label class="block space-y-1">
                 <span class="block font-medium text-[var(--fg-2)]">目标节点 SSH 主机指纹</span>
                 <input v-model="bootstrapForm.host_fingerprint" type="text" required placeholder="SHA256:…" aria-describedby="ssh-fingerprint-help" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                <span id="ssh-fingerprint-help" class="block text-[var(--muted)]">从可信来源取得主机密钥的 SHA256 指纹。主机提供 Ed25519 密钥时请填写它的指纹。</span>
+                <span id="ssh-fingerprint-help" class="block text-[var(--muted)]">控制面用它核对目标服务器的身份。可在可信 SSH 会话中执行 <code class="mono break-all">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>，填入输出的 <code class="mono">SHA256:…</code>。</span>
               </label>
               <p v-if="looksLikeSSHAlias(bootstrapForm.ssh_host)" class="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                 <AlertTriangle :size="14" class="shrink-0 text-amber-300" />
@@ -1078,7 +1076,7 @@ onBeforeUnmount(() => {
                         :class="bootstrapForm.jump_auth_method === 'key' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
                         @click="bootstrapForm.jump_auth_method = 'key'"
                       >
-                        独立私钥
+                        跳板机专用密钥
                       </button>
                       <button
                         type="button"
@@ -1091,21 +1089,9 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
 
-                  <template v-if="bootstrapForm.jump_auth_method === 'key'">
-                    <div class="space-y-1">
-                      <label class="block text-[var(--muted)]">跳板机 PEM 私钥内容</label>
-                      <textarea
-                        v-model="bootstrapForm.jump_private_key"
-                        rows="3"
-                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                        class="mono w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] p-2 text-[11px]"
-                      />
-                    </div>
-                    <div class="space-y-1">
-                      <label class="block text-[var(--muted)]">跳板机私钥口令（如无请留空）</label>
-                      <input v-model="bootstrapForm.jump_passphrase" type="password" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5" />
-                    </div>
-                  </template>
+                  <p v-if="bootstrapForm.jump_auth_method === 'key'" class="text-[var(--muted)]">
+                    使用控制面预配的跳板机专用密钥，公钥须已授权给跳板机用户。
+                  </p>
                   <template v-else-if="bootstrapForm.jump_auth_method === 'password'">
                     <div class="space-y-1">
                       <label class="block text-[var(--muted)]">跳板机 SSH 密码</label>
@@ -1125,7 +1111,7 @@ onBeforeUnmount(() => {
                       :class="bootstrapForm.auth_method === 'key' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
                       @click="bootstrapForm.auth_method = 'key'"
                     >
-                      SSH 私钥
+                      控制面密钥
                     </button>
                     <button
                       type="button"
@@ -1138,25 +1124,13 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <template v-if="bootstrapForm.auth_method === 'key'">
-                  <div class="space-y-1">
-                    <label class="block text-[var(--muted)]">PEM 私钥内容（OpenSSH / RSA / Ed25519）</label>
-                    <textarea
-                      v-model="bootstrapForm.private_key"
-                      rows="4"
-                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                      class="mono w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] p-2.5 text-[11.5px]"
-                    />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="block text-[var(--muted)]">私钥口令（如无请留空）</label>
-                    <input v-model="bootstrapForm.passphrase" type="password" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                  </div>
-                </template>
+                <p v-if="bootstrapForm.auth_method === 'key'" class="text-[var(--muted)]">
+                  控制面使用预配的密钥登录，公钥须已授权给上方 SSH 用户。
+                </p>
                 <template v-else>
                   <div class="space-y-1">
-                    <label class="block text-[var(--muted)]">SSH 临时密码</label>
-                    <input v-model="bootstrapForm.password" type="password" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
+                    <label for="target-login-password" class="block text-[var(--muted)]">所填 SSH 用户的登录密码</label>
+                    <input id="target-login-password" v-model="bootstrapForm.password" type="password" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
                   </div>
                 </template>
               </div>

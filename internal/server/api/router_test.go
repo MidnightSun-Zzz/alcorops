@@ -402,6 +402,14 @@ func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
 	}
 
 	// 4. Admin POST bootstrap with invalid params -> 400
+	rejectedKey := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap",
+		`{"auth_method":"key","private_key":"test fixture","passphrase":"test fixture"}`)
+	rejectedBody, _ := io.ReadAll(rejectedKey.Body)
+	_ = rejectedKey.Body.Close()
+	if rejectedKey.StatusCode != http.StatusBadRequest || !strings.Contains(string(rejectedBody), "invalid bootstrap request") {
+		t.Fatalf("bootstrap accepted an uploaded key: %d", rejectedKey.StatusCode)
+	}
+
 	aBootResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"auth_method":"password","password":"","server_ws_url":"ws://127.0.0.1:8080/api/v1/agent/connect","rotate_token":true}`)
 	_ = aBootResp.Body.Close()
 	if aBootResp.StatusCode != http.StatusBadRequest {

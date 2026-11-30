@@ -399,16 +399,12 @@ export interface BootstrapNodeRequest {
   ssh_port?: number
   ssh_user?: string
   auth_method: 'key' | 'password'
-  private_key?: string
-  passphrase?: string
   password?: string
   jump_host?: string
   jump_port?: number
   jump_user?: string
   disable_jump?: boolean
   jump_auth_method?: 'same' | 'key' | 'password'
-  jump_private_key?: string
-  jump_passphrase?: string
   jump_password?: string
   server_ws_url?: string
   agent_token?: string

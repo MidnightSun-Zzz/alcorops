@@ -31,6 +31,8 @@ func main() {
 	adminUser := flag.String("admin-user", envOr("ALCOROPS_ADMIN_USER", "admin"), "Initial admin username")
 	adminPass := flag.String("admin-pass", envOr("ALCOROPS_ADMIN_PASS", ""), "Initial admin password")
 	agentBinary := flag.String("agent-binary", envOr("ALCOROPS_AGENT_BINARY", "/usr/local/share/alcorops/alcorops-agent"), "Path or prefix for offline alcorops-agent binaries (-linux-amd64 / -linux-arm64 auto-resolved during SSH+SFTP bootstrap)")
+	sshKeyFile := flag.String("ssh-key-file", envOr("ALCOROPS_SSH_KEY_FILE", ""), "Read-only private key file for the control plane to log in to nodes")
+	jumpSSHKeyFile := flag.String("jump-ssh-key-file", envOr("ALCOROPS_JUMP_SSH_KEY_FILE", ""), "Read-only private key file for a separate SSH jump host login")
 	flag.Parse()
 
 	if *jwtSecret == "" {
@@ -75,6 +77,8 @@ func main() {
 	h := hub.New()
 	svc := service.New(st, h)
 	svc.AgentBinaryPath = *agentBinary
+	svc.SSHKeyFile = *sshKeyFile
+	svc.JumpSSHKeyFile = *jumpSSHKeyFile
 	auth := api.NewAuthManager(*jwtSecret, 24*time.Hour, st)
 	router := api.NewRouter(svc, auth)
 

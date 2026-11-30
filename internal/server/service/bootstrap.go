@@ -82,14 +82,6 @@ func validateSafeAbsPath(p, label string) error {
 	return nil
 }
 
-func parseSSHSigner(privateKey, passphrase string) (ssh.Signer, error) {
-	keyBytes := []byte(strings.TrimSpace(privateKey) + "\n")
-	if passphrase != "" {
-		return ssh.ParsePrivateKeyWithPassphrase(keyBytes, []byte(passphrase))
-	}
-	return ssh.ParsePrivateKey(keyBytes)
-}
-
 func normalizeLinuxArch(raw string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
@@ -314,12 +306,6 @@ func (s *Service) ValidateBootstrapRequest(node *store.Node, req *protocol.Boots
 	req.AuthMethod = strings.ToLower(strings.TrimSpace(req.AuthMethod))
 	switch req.AuthMethod {
 	case "key":
-		if strings.TrimSpace(req.PrivateKey) == "" {
-			return fmt.Errorf("private_key is required when auth_method=key")
-		}
-		if _, err := parseSSHSigner(req.PrivateKey, req.Passphrase); err != nil {
-			return fmt.Errorf("invalid SSH private_key: %w", err)
-		}
 	case "password":
 		if req.Password == "" {
 			return fmt.Errorf("password is required when auth_method=password")
@@ -377,14 +363,7 @@ func (s *Service) ValidateBootstrapRequest(node *store.Node, req *protocol.Boots
 				req.JumpAuthMethod = "same"
 			}
 			switch req.JumpAuthMethod {
-			case "same":
-			case "key":
-				if strings.TrimSpace(req.JumpPrivateKey) == "" {
-					return fmt.Errorf("jump_private_key is required when jump_auth_method=key")
-				}
-				if _, err := parseSSHSigner(req.JumpPrivateKey, req.JumpPassphrase); err != nil {
-					return fmt.Errorf("invalid jump SSH private_key: %w", err)
-				}
+			case "same", "key":
 			case "password":
 				if req.JumpPassword == "" {
 					return fmt.Errorf("jump_password is required when jump_auth_method=password")
@@ -460,6 +439,13 @@ func (s *Service) StartBootstrapNode(
 			req.AppsRoot, req.ModelsRoot, req.BenchRoot = snap.AppsRoot, snap.ModelsRoot, snap.BenchRoot
 		}
 	}
+	sshConfig, err := s.prepareBootstrapSSH(req)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Password, req.JumpPassword = "", ""
+
 	sanitizedBytes, _ := json.Marshal(sanitizeBootstrapPayload(req))
 	steps := initialBootstrapSteps()
 	action := "bootstrap"
@@ -505,67 +491,19 @@ func (s *Service) StartBootstrapNode(
 	go func(taskID string, nID string, cfg protocol.BootstrapNodeRequest) {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		s.executeBootstrap(bgCtx, taskID, nID, cfg, steps)
+		s.executeBootstrap(bgCtx, taskID, nID, cfg, sshConfig, steps)
 	}(task.ID, nodeID, req)
 
 	return task, nil
 }
 
-func buildSSHClientConfig(user, authMethod, privateKey, passphrase, password, fingerprint string) (*ssh.ClientConfig, error) {
-	var auth ssh.AuthMethod
-	switch authMethod {
-	case "key":
-		signer, err := parseSSHSigner(privateKey, passphrase)
-		if err != nil {
-			return nil, err
-		}
-		auth = ssh.PublicKeys(signer)
-	case "password":
-		auth = ssh.Password(password)
-	default:
-		return nil, fmt.Errorf("unsupported SSH auth_method %q", authMethod)
-	}
-	return &ssh.ClientConfig{
-		User:              user,
-		Auth:              []ssh.AuthMethod{auth},
-		HostKeyAlgorithms: preferEd25519HostKey(),
-		HostKeyCallback: func(host string, _ net.Addr, key ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(key) != fingerprint {
-				return fmt.Errorf("SSH host key fingerprint mismatch for %s", host)
-			}
-			return nil
-		},
-	}, nil
-}
-
-func preferEd25519HostKey() []string {
-	algorithms := []string{ssh.KeyAlgoED25519}
-	for _, algorithm := range ssh.SupportedAlgorithms().HostKeys {
-		if algorithm != ssh.KeyAlgoED25519 {
-			algorithms = append(algorithms, algorithm)
-		}
-	}
-	return algorithms
-}
-
 const bootstrapSSHConnectTimeout = 15 * time.Second
 
-func dialBootstrapSSH(ctx context.Context, req protocol.BootstrapNodeRequest) (*ssh.Client, func(), error) {
-	targetCfg, err := buildSSHClientConfig(req.SSHUser, req.AuthMethod, req.PrivateKey, req.Passphrase, req.Password, req.HostFingerprint)
-	if err != nil {
-		return nil, nil, err
-	}
+func dialBootstrapSSH(ctx context.Context, req protocol.BootstrapNodeRequest, configs bootstrapSSHConfig) (*ssh.Client, func(), error) {
 	targetAddr := net.JoinHostPort(req.SSHHost, fmt.Sprint(req.SSHPort))
-	firstAddr, firstCfg := targetAddr, targetCfg
-	if req.JumpHost != "" {
-		jumpMethod, key, passphrase, password := req.JumpAuthMethod, req.JumpPrivateKey, req.JumpPassphrase, req.JumpPassword
-		if jumpMethod == "same" || jumpMethod == "" {
-			jumpMethod, key, passphrase, password = req.AuthMethod, req.PrivateKey, req.Passphrase, req.Password
-		}
-		firstCfg, err = buildSSHClientConfig(req.JumpUser, jumpMethod, key, passphrase, password, req.JumpFingerprint)
-		if err != nil {
-			return nil, nil, fmt.Errorf("jump SSH config: %w", err)
-		}
+	firstAddr, firstCfg := targetAddr, configs.target
+	if configs.jump != nil {
+		firstCfg = configs.jump
 		firstAddr = net.JoinHostPort(req.JumpHost, fmt.Sprint(req.JumpPort))
 	}
 
@@ -588,7 +526,7 @@ func dialBootstrapSSH(ctx context.Context, req protocol.BootstrapNodeRequest) (*
 		return nil, nil, fmt.Errorf("SSH handshake %s: %w", firstAddr, err)
 	}
 	first := ssh.NewClient(clientConn, chans, reqs)
-	if req.JumpHost == "" {
+	if configs.jump == nil {
 		return first, closeSSH, nil
 	}
 
@@ -597,7 +535,7 @@ func dialBootstrapSSH(ctx context.Context, req protocol.BootstrapNodeRequest) (*
 		closeSSH()
 		return nil, nil, fmt.Errorf("dial SSH target %s via %s: %w", targetAddr, firstAddr, err)
 	}
-	clientConn, chans, reqs, err = ssh.NewClientConn(second, targetAddr, targetCfg)
+	clientConn, chans, reqs, err = ssh.NewClientConn(second, targetAddr, configs.target)
 	if err != nil {
 		closeSSH()
 		return nil, nil, fmt.Errorf("SSH handshake target %s via %s: %w", targetAddr, firstAddr, err)
@@ -644,6 +582,7 @@ func (s *Service) executeBootstrap(
 	ctx context.Context,
 	taskID, nodeID string,
 	req protocol.BootstrapNodeRequest,
+	sshConfig bootstrapSSHConfig,
 	steps []protocol.BootstrapStep,
 ) {
 	rotated := false
@@ -671,7 +610,7 @@ func (s *Service) executeBootstrap(
 		connectDetail = fmt.Sprintf("%s (via %s@%s:%d)", connectDetail, jumpUser, req.JumpHost, jumpPort)
 	}
 	setStep(0, "running", connectDetail, "正在建立 SSH/SFTP 连接…")
-	sshCli, closeSSH, err := dialBootstrapSSH(ctx, req)
+	sshCli, closeSSH, err := dialBootstrapSSH(ctx, req, sshConfig)
 	if err != nil {
 		failAt(0, err)
 		return

@@ -767,8 +767,10 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleBootstrapNode(w http.ResponseWriter, r *http.Request) {
 	nodeID := chi.URLParam(r, "nodeID")
 	var req protocol.BootstrapNodeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json")
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid bootstrap request. Select a control plane SSH key or password")
 		return
 	}
 	task, err := s.Svc.StartBootstrapNode(r.Context(), nodeID, req, UserFromContext(r.Context()), clientIP(r))
