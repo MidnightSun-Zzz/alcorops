@@ -43,6 +43,11 @@ const categoryFilter = ref<string>('all')
 const searchQuery = ref('')
 const collapsedGroups = ref<Record<string, boolean>>({})
 
+const networkModeHints: Record<string, string> = {
+  host: '主机网络：容器直接使用宿主机网络，无端口映射',
+  bridge: '桥接网络：通过 Docker 将宿主机端口映射到容器端口',
+}
+
 const scopedApps = computed<AppSummary[]>(() => {
   if (cluster.selectedScope === 'all') return cluster.allApps
   return cluster.allApps.filter((a) => a.node_id === cluster.selectedScope)
@@ -421,7 +426,10 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                 <div class="mono flex flex-wrap items-center gap-3 text-xs lg:grid lg:gap-1">
                   <span class="text-[var(--fg-2)]">
                     {{ inst.port ? `:${inst.port}` : '无端口' }}
-                    <span class="ml-1 text-[10.5px] text-[var(--muted)]">{{ group.app.network?.mode || '' }}</span>
+                    <span
+                      class="ml-1 text-[10.5px] text-[var(--muted)]"
+                      :title="networkModeHints[group.app.network?.mode ?? '']"
+                    >{{ group.app.network?.mode || '' }}</span>
                   </span>
                   <span class="text-[11.5px] text-[var(--muted)]">
                     {{ formatDeviceLabel(inst.devices, group.app.accelerator?.type) }}

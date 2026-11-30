@@ -271,7 +271,7 @@ function cardTooltip(card: CardMetrics, accel: string): string {
 
           <!-- Compute Utilization -->
           <div class="flex items-center gap-2">
-            <span class="mono text-[10px] text-[var(--muted)]">算力</span>
+            <span class="mono text-[10px] text-[var(--muted)]">GPU 利用率</span>
             <span class="alcor-bar h-1 flex-1">
               <span
                 class="alcor-bar-fill bg-emerald-400/80"
