@@ -21,7 +21,7 @@ const toast = useToastStore()
           class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full"
           :class="{
             'bg-emerald-500/15 text-emerald-400': item.tone === 'success',
-            'bg-sky-500/15 text-[var(--accent-ink)]': item.tone === 'info',
+            'bg-violet-500/15 text-[var(--accent-ink)]': item.tone === 'info',
             'bg-amber-500/15 text-amber-400': item.tone === 'warn',
             'bg-red-500/15 text-red-400': item.tone === 'error',
           }"

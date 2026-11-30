@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
                         class="flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors"
                         :class="
                           selectedDeviceIndices(field.key).includes(card.index)
-                            ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]'
+                            ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
                             : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
                         "
                         @click="toggleDevice(field.key, card.index)"
@@ -479,7 +479,7 @@ onBeforeUnmount(() => {
                 </div>
                 <button
                   type="button"
-                  class="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--fg-2)] transition-colors hover:border-[#1565BF]/60 hover:text-[var(--accent-ink)] disabled:opacity-50"
+                  class="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--fg-2)] transition-colors hover:border-[#7042B3]/60 hover:text-[var(--accent-ink)] disabled:opacity-50"
                   :disabled="togglingMulti || saving"
                   @click="handleToggleMultiInstance"
                 >
@@ -573,7 +573,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#1d72d3] disabled:opacity-50"
+              class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:opacity-50"
               :disabled="saving || changedEntries.length === 0"
               @click="submit(true)"
             >

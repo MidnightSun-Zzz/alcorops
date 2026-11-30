@@ -714,7 +714,7 @@ onMounted(async () => {
           class="h-8 rounded-lg px-3 text-xs font-medium transition-colors"
           :class="
             step === item.n
-              ? 'bg-[#1565BF]/22 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/22 text-[var(--accent-ink)]'
               : step > item.n
                 ? 'text-emerald-300 hover:bg-[var(--surface-2)]'
                 : 'text-[var(--muted)] hover:bg-[var(--surface-2)]'
@@ -757,7 +757,7 @@ onMounted(async () => {
             class="flex flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45"
             :class="
               selectedNodeId === no.node.id
-                ? 'border-[#1565BF] bg-[#1565BF]/16 text-[var(--fg)]'
+                ? 'border-[#7042B3] bg-[#7042B3]/16 text-[var(--fg)]'
                 : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
             "
             @click="onSelectNode(no.node.id)"
@@ -819,7 +819,7 @@ onMounted(async () => {
             class="flex flex-col gap-2 rounded-xl border p-4 text-left transition-colors"
             :class="
               selectedTemplateId === tpl.id
-                ? 'border-[#1565BF] bg-[#1565BF]/16'
+                ? 'border-[#7042B3] bg-[#7042B3]/16'
                 : 'border-[var(--border)] bg-[#0B0B0E] hover:border-[var(--border-strong)]'
             "
             @click="onSelectTemplate(tpl)"
@@ -849,7 +849,7 @@ onMounted(async () => {
       <div class="flex justify-end">
         <button
           type="button"
-          class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[var(--accent-fill)] px-5 text-[13px] font-semibold text-white hover:bg-[#1d72d3] disabled:opacity-50"
+          class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[var(--accent-fill)] px-5 text-[13px] font-semibold text-white hover:bg-[#8253C7] disabled:opacity-50"
           :disabled="!selectedNodeId || !selectedTemplateId || !selectedNode?.online"
           @click="goToStep(2)"
         >
@@ -1095,7 +1095,7 @@ onMounted(async () => {
                 class="h-9 rounded-lg border text-xs font-medium transition-colors"
                 :class="
                   !form.multiInstance
-                    ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]'
+                    ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
                     : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)]'
                 "
                 @click="form.multiInstance = false; form.instanceCount = 1"
@@ -1107,7 +1107,7 @@ onMounted(async () => {
                 class="h-9 rounded-lg border text-xs font-medium transition-colors"
                 :class="
                   form.multiInstance
-                    ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]'
+                    ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
                     : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)]'
                 "
                 @click="form.multiInstance = true"
@@ -1164,7 +1164,7 @@ onMounted(async () => {
                 class="flex flex-col gap-1.5 rounded-xl border p-2.5 text-left transition-colors"
                 :class="
                   selectedCards.includes(card.index)
-                    ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--fg)]'
+                    ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--fg)]'
                     : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
                 "
                 @click="toggleCard(card.index)"
@@ -1227,7 +1227,7 @@ onMounted(async () => {
         </button>
         <button
           type="button"
-          class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[var(--accent-fill)] px-5 text-[13px] font-semibold text-white hover:bg-[#1d72d3]"
+          class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[var(--accent-fill)] px-5 text-[13px] font-semibold text-white hover:bg-[#8253C7]"
           @click="goToStep(3)"
         >
           <span>下一步：预览与离线校验</span>
@@ -1246,7 +1246,7 @@ onMounted(async () => {
               <button
                 type="button"
                 class="mono inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors"
-                :class="activeFileTab === 'service' ? 'bg-[#1565BF]/22 text-[var(--accent-ink)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'"
+                :class="activeFileTab === 'service' ? 'bg-[#7042B3]/22 text-[var(--accent-ink)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'"
                 @click="activeFileTab = 'service'"
               >
                 <FileCode2 :size="13" />
@@ -1255,7 +1255,7 @@ onMounted(async () => {
               <button
                 type="button"
                 class="mono inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors"
-                :class="activeFileTab === 'compose' ? 'bg-[#1565BF]/22 text-[var(--accent-ink)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'"
+                :class="activeFileTab === 'compose' ? 'bg-[#7042B3]/22 text-[var(--accent-ink)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'"
                 @click="activeFileTab = 'compose'"
               >
                 <FileCode2 :size="13" />
@@ -1266,7 +1266,7 @@ onMounted(async () => {
                 :key="p.instId"
                 type="button"
                 class="mono inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors"
-                :class="activeFileTab === `env-${idx}` ? 'bg-[#1565BF]/22 text-[var(--accent-ink)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'"
+                :class="activeFileTab === `env-${idx}` ? 'bg-[#7042B3]/22 text-[var(--accent-ink)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'"
                 @click="activeFileTab = `env-${idx}`"
               >
                 <span>instances/{{ p.instId }}.env</span>
@@ -1451,7 +1451,7 @@ onMounted(async () => {
 
         <button
           type="button"
-          class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[var(--accent-fill)] px-6 text-[13px] font-semibold text-white hover:bg-[#1d72d3] disabled:opacity-50"
+          class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[var(--accent-fill)] px-6 text-[13px] font-semibold text-white hover:bg-[#8253C7] disabled:opacity-50"
           :disabled="submitting"
           @click="handleDeploy"
         >

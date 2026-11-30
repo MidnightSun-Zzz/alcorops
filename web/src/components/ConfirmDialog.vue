@@ -94,7 +94,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               :class="
                 danger
                   ? 'bg-red-600 hover:bg-red-500 border border-red-400/30'
-                  : 'bg-[var(--accent-fill)] hover:bg-[#1d72d3] border border-white/15'
+                  : 'bg-[var(--accent-fill)] hover:bg-[#8253C7] border border-white/15'
               "
               :disabled="busy"
               @click="emit('confirm')"

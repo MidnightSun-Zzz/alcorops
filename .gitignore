@@ -5,6 +5,7 @@ docs/
 /docs/
 opendesign/
 /opendesign/
+/figma/
 
 # Build outputs and packaged artifacts
 dist/

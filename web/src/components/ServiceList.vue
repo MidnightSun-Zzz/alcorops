@@ -213,7 +213,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
           class="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors"
           :class="
             statusFilter === item.key
-              ? 'border-[#1565BF]/60 bg-[#1565BF]/18 text-[var(--accent-ink)]'
+              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
           "
           @click="statusFilter = item.key"
@@ -245,7 +245,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
           type="search"
           placeholder="搜索服务、端口、卡号、容器…"
           aria-label="搜索服务"
-          class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] pr-3 pl-9 text-[13px] text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#1565BF]"
+          class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] pr-3 pl-9 text-[13px] text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
           @keydown.esc="searchQuery = ''"
         />
       </div>
@@ -298,7 +298,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
             <button
               v-if="auth.canOperate"
               type="button"
-              class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[#1565BF]/60 hover:text-[var(--accent-ink)]"
+              class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[#7042B3]/60 hover:text-[var(--accent-ink)]"
               @click="emit('openAddInstance', { nodeId: group.nodeId, app: group.app })"
             >
               <Plus :size="13" />
@@ -454,7 +454,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       v-if="isStoppedStatus(inst.status)"
                       type="button"
-                      class="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1d72d3] disabled:opacity-45"
+                      class="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:opacity-45"
                       :disabled="Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
                       @click="handleAction(group.nodeId, group.app, inst, 'start')"
                     >

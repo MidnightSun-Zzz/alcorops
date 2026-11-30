@@ -586,7 +586,7 @@ onBeforeUnmount(() => {
 
       <button
         type="button"
-        class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3.5 text-xs font-semibold text-white hover:bg-[#1d72d3]"
+        class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3.5 text-xs font-semibold text-white hover:bg-[#8253C7]"
         @click="openCreateModal"
       >
         <Plus :size="14" />
@@ -693,7 +693,7 @@ onBeforeUnmount(() => {
               class="group relative inline-grid size-8 place-items-center rounded-lg border transition-colors"
               :class="{
                 'cursor-not-allowed opacity-40': agentActionDisabled(action, no),
-                'border-[#1565BF]/55 bg-[#1565BF]/18 text-[var(--accent-ink)] hover:bg-[#1565BF]/30': action === 'upgrade' || action === 'install',
+                'border-[#7042B3]/55 bg-[#7042B3]/18 text-[var(--accent-ink)] hover:bg-[#7042B3]/30': action === 'upgrade' || action === 'install',
                 'border-[var(--border)] text-[var(--fg-2)] hover:bg-[var(--surface-2)]': action === 'guide' || action === 'reinstall',
                 'border-[var(--border)] text-[var(--fg-2)] hover:border-red-500/35 hover:bg-red-500/10 hover:text-red-300': action === 'uninstall',
               }"
@@ -998,7 +998,7 @@ onBeforeUnmount(() => {
                 v-if="!bootstrapDone"
                 type="submit"
                 class="inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-50"
-                :class="bootstrapOperation === 'uninstall' ? 'bg-red-700 hover:bg-red-600' : 'bg-[var(--accent-fill)] hover:bg-[#1d72d3]'"
+                :class="bootstrapOperation === 'uninstall' ? 'bg-red-700 hover:bg-red-600' : 'bg-[var(--accent-fill)] hover:bg-[#8253C7]'"
                 :disabled="bootstrapBusy"
               >
                 <Trash2 v-if="bootstrapOperation === 'uninstall'" :size="14" />
@@ -1038,7 +1038,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="mono h-7 rounded-md border px-2.5 text-[11.5px]"
-                :class="manualGuideArch === 'amd64' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
+                :class="manualGuideArch === 'amd64' ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
                 @click="manualGuideArch = 'amd64'"
               >
                 Linux AMD64 (x86_64)
@@ -1046,7 +1046,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="mono h-7 rounded-md border px-2.5 text-[11.5px]"
-                :class="manualGuideArch === 'arm64' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
+                :class="manualGuideArch === 'arm64' ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
                 @click="manualGuideArch = 'arm64'"
               >
                 Linux ARM64 (aarch64)
@@ -1065,7 +1065,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white hover:bg-[#1d72d3]"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white hover:bg-[#8253C7]"
                 @click="copyManualGuide(manualGuideNode)"
               >
                 <Copy :size="13" />
@@ -1163,7 +1163,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white hover:bg-[#1d72d3] disabled:opacity-50"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white hover:bg-[#8253C7] disabled:opacity-50"
                 :disabled="upgradeBusy"
                 @click="handleUpgradeSubmit"
               >

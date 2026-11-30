@@ -13,7 +13,7 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const PALETTE = ['#4A9BEF', '#10B981', '#F59E0B', '#EC4899', '#A78BFA']
+const PALETTE = ['#9D7AE8', '#10B981', '#F59E0B', '#EC4899', '#4A9BEF']
 
 function runLabel(r: BenchRunDetail): string {
   const shortId = r.id.slice(-4)
@@ -161,7 +161,7 @@ const hardwareCompareOption = computed<EChartsCoreOption>(() => ({
       type: 'bar',
       barMaxWidth: 24,
       data: props.runs.map((r) => r.hardware_summary?.peak_util_pct ?? 0),
-      itemStyle: { color: '#4A9BEF' },
+      itemStyle: { color: '#9D7AE8' },
     },
     {
       name: '峰值显存 (%)',
@@ -206,7 +206,7 @@ function bestTTFTForBucket(bucketKey: string): number {
   <section class="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-soft)] pb-4">
       <div class="flex items-center gap-2.5">
-        <span class="grid h-8 w-8 place-items-center rounded-lg bg-[#1565BF]/18 text-[var(--accent-ink)]">
+        <span class="grid h-8 w-8 place-items-center rounded-lg bg-[#7042B3]/18 text-[var(--accent-ink)]">
           <Trophy :size="16" />
         </span>
         <div>

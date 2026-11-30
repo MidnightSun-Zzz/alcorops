@@ -76,8 +76,8 @@ const throughputOption = computed<EChartsCoreOption>(() => ({
       type: 'line',
       smooth: true,
       data: cases.value.map((c) => c.out_tok_s),
-      lineStyle: { color: '#4A9BEF', width: 2.5 },
-      itemStyle: { color: '#4A9BEF' },
+      lineStyle: { color: '#9D7AE8', width: 2.5 },
+      itemStyle: { color: '#9D7AE8' },
     },
     {
       name: 'Total Tok/s',
@@ -134,8 +134,8 @@ const latencyOption = computed<EChartsCoreOption>(() => ({
       type: 'line',
       smooth: true,
       data: cases.value.map((c) => c.ttft_avg_s),
-      lineStyle: { color: '#4A9BEF', width: 2.2 },
-      itemStyle: { color: '#4A9BEF' },
+      lineStyle: { color: '#9D7AE8', width: 2.2 },
+      itemStyle: { color: '#9D7AE8' },
     },
     {
       name: 'TTFT P95 (s)',
@@ -207,8 +207,8 @@ const hardwareHistoryOption = computed<EChartsCoreOption>(() => {
         smooth: true,
         showSymbol: false,
         data: avgMetric((c) => c.util_pct),
-        lineStyle: { color: '#4A9BEF', width: 2 },
-        itemStyle: { color: '#4A9BEF' },
+        lineStyle: { color: '#9D7AE8', width: 2 },
+        itemStyle: { color: '#9D7AE8' },
       },
       {
         name: '显存占用 (%)',
@@ -243,7 +243,7 @@ function escHtml(raw: string): string {
 }
 
 function renderInlineMd(line: string): string {
-  return escHtml(line).replace(/`([^`]+)`/g, '<code class="mono rounded bg-[#1F1F26] px-1.5 py-0.5 text-[11px] text-[#A8C8EC]">$1</code>')
+  return escHtml(line).replace(/`([^`]+)`/g, '<code class="mono rounded bg-[#1F1F26] px-1.5 py-0.5 text-[11px] text-[#C6A9FF]">$1</code>')
 }
 
 const renderedReportHtml = computed(() => {
@@ -374,7 +374,7 @@ function downloadReport() {
         </button>
         <button
           type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1565BF] px-3 text-xs font-medium text-white transition-colors hover:bg-[#0C5CAB]"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#7042B3] px-3 text-xs font-medium text-white transition-colors hover:bg-[#5A3494]"
           @click="downloadReport"
         >
           <Download :size="13" />

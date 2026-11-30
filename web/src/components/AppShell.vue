@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import * as api from '@/api/client'
+import BrandMark from '@/components/BrandMark.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
@@ -160,11 +161,7 @@ function handleRefresh() {
     >
       <!-- Brand -->
       <RouterLink to="/" class="flex shrink-0 items-center gap-2.5 rounded-lg px-1.5 py-0.5 no-underline">
-        <span
-          class="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] border border-[#1565BF]/50 bg-[#1565BF]/18 text-[var(--accent-ink)]"
-        >
-          <Server :size="17" />
-        </span>
+        <BrandMark :size="32" />
         <span class="hidden min-w-0 lg:grid">
           <span class="truncate text-[14px] font-semibold tracking-tight text-[var(--fg)]">
             AlcorOps
@@ -182,7 +179,7 @@ function handleRefresh() {
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
             route.name === 'workbench'
-              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
@@ -199,7 +196,7 @@ function handleRefresh() {
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
             route.name === 'deploy'
-              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
@@ -212,7 +209,7 @@ function handleRefresh() {
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
             route.name === 'benchmarks'
-              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
@@ -225,7 +222,7 @@ function handleRefresh() {
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
             route.name === 'tasks'
-              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
@@ -245,7 +242,7 @@ function handleRefresh() {
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
             route.name === 'nodes'
-              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
@@ -262,7 +259,7 @@ function handleRefresh() {
           class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium no-underline transition-colors whitespace-nowrap"
           :class="
             route.name === 'users'
-              ? 'bg-[#1565BF]/16 text-[var(--accent-ink)]'
+              ? 'bg-[#7042B3]/16 text-[var(--accent-ink)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
         >
@@ -290,7 +287,7 @@ function handleRefresh() {
             class="grid w-full grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 text-left transition-colors"
             :class="
               route.name === 'workbench' && cluster.selectedScope === no.node.id
-                ? 'border-[#1565BF]/45 bg-[#1565BF]/14 text-[var(--accent-ink)]'
+                ? 'border-[#7042B3]/45 bg-[#7042B3]/14 text-[var(--accent-ink)]'
                 : 'border-transparent bg-transparent text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
             "
             @click="selectNodeScope(no.node.id)"
@@ -336,9 +333,9 @@ function handleRefresh() {
         <a
           href="/api/v1/skills/alcorops-model-deploy.zip"
           download="alcorops-model-deploy.zip"
-          class="flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-left no-underline transition-colors hover:border-[#1565BF]/60 hover:bg-[var(--surface-2)]"
+          class="flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-left no-underline transition-colors hover:border-[#7042B3]/60 hover:bg-[var(--surface-2)]"
         >
-          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#1565BF]/18 text-[var(--accent-ink)]">
+          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#7042B3]/18 text-[var(--accent-ink)]">
             <Download :size="14" />
           </span>
           <span class="min-w-0 flex-1">

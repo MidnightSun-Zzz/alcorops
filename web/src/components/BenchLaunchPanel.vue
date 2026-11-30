@@ -264,7 +264,7 @@ async function submitBenchmark() {
   <section class="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-lg">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-soft)] pb-4">
       <div class="flex items-center gap-2.5">
-        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#1565BF]/18 text-[var(--accent-ink)]">
+        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#7042B3]/18 text-[var(--accent-ink)]">
           <Zap :size="16" />
         </span>
         <div class="min-w-0">
@@ -285,7 +285,7 @@ async function submitBenchmark() {
           <label class="text-xs font-medium text-[var(--fg-2)]">目标算力节点</label>
           <select
             v-model="selectedNodeId"
-            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#1565BF]"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#7042B3]"
           >
             <option v-for="no in onlineNodes" :key="no.node.id" :value="no.node.id">
               {{ no.node.id }} · {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ({{ no.hardware?.cards.length || no.node.gpu_count }} 卡)
@@ -317,7 +317,7 @@ async function submitBenchmark() {
           <label class="text-xs font-medium text-[var(--fg-2)]">压测目标模型实例（运行中）</label>
           <select
             v-model="selectedInstanceKey"
-            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#1565BF]"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#7042B3]"
           >
             <option v-for="opt in runningInstances" :key="opt.key" :value="opt.key">
               {{ opt.key }} · {{ opt.modelName }} (:{{ opt.inst.port || '-' }}, {{ formatDeviceLabel(opt.inst.devices, selectedNodeAccel) }})
@@ -334,7 +334,7 @@ async function submitBenchmark() {
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="mono truncate font-medium text-[var(--fg)]">{{ currentOption.app.name }} #{{ currentOption.inst.instance_id }}</span>
-            <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1565BF]/18 px-2 py-0.5 text-[11px] text-[var(--accent-ink)]">
+            <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#7042B3]/18 px-2 py-0.5 text-[11px] text-[var(--accent-ink)]">
               <Lock :size="11" />
               自动引用实例密钥 · 脱敏保护
             </span>
@@ -397,7 +397,7 @@ async function submitBenchmark() {
             class="min-w-0 rounded-xl border p-3 text-left transition-colors"
             :class="
               selectedPreset === p.id
-                ? 'border-[#1565BF] bg-[#1565BF]/14 text-[var(--fg)]'
+                ? 'border-[#7042B3] bg-[#7042B3]/14 text-[var(--fg)]'
                 : 'border-[var(--border)] bg-[var(--bg-elev)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
             "
             @click="selectedPreset = p.id"
@@ -418,7 +418,7 @@ async function submitBenchmark() {
             class="min-w-0 rounded-xl border p-3 text-left transition-colors"
             :class="
               selectedPreset === 'custom'
-                ? 'border-[#1565BF] bg-[#1565BF]/14 text-[var(--fg)]'
+                ? 'border-[#7042B3] bg-[#7042B3]/14 text-[var(--fg)]'
                 : 'border-[var(--border)] bg-[var(--bg-elev)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
             "
             @click="selectedPreset = 'custom'"
@@ -585,7 +585,7 @@ async function submitBenchmark() {
     <div class="mt-4 flex items-center justify-end gap-3 border-t border-[var(--border-soft)] pt-4">
       <button
         type="button"
-        class="inline-flex h-9 items-center gap-2 rounded-lg bg-[#1565BF] px-4 text-sm font-medium text-white transition-colors hover:bg-[#0C5CAB] disabled:opacity-45"
+        class="inline-flex h-9 items-center gap-2 rounded-lg bg-[#7042B3] px-4 text-sm font-medium text-white transition-colors hover:bg-[#5A3494] disabled:opacity-45"
         :disabled="starting || !currentOption || Boolean(presetsResp && !presetsResp.available) || Boolean(presetsResp?.active_run_id)"
         @click="submitBenchmark"
       >

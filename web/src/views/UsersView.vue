@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
 
       <button
         type="button"
-        class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3.5 text-xs font-semibold text-white hover:bg-[#1d72d3]"
+        class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3.5 text-xs font-semibold text-white hover:bg-[#8253C7]"
         @click="createUserOpen = true"
       >
         <UserPlus :size="14" />
@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
           <tr v-for="u in users" :key="u.id" class="hover:bg-[var(--surface-2)]/50">
             <td class="mono px-4 py-3 font-medium text-[var(--fg)]">
               {{ u.username }}
-              <span v-if="u.id === auth.user?.id" class="ml-1.5 rounded bg-[#1565BF]/20 px-1.5 py-0.5 text-[10px] text-[var(--accent-ink)]">
+              <span v-if="u.id === auth.user?.id" class="ml-1.5 rounded bg-[#7042B3]/20 px-1.5 py-0.5 text-[10px] text-[var(--accent-ink)]">
                 当前
               </span>
             </td>

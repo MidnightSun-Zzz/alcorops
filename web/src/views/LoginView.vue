@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { AlertCircle, Eye, EyeOff, Lock, Server, User as UserIcon } from 'lucide-vue-next'
+import { AlertCircle, Eye, EyeOff, Lock, User as UserIcon } from 'lucide-vue-next'
+import BrandMark from '@/components/BrandMark.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -36,17 +37,13 @@ async function handleSubmit() {
     <!-- Subtle industrial radial backdrop -->
     <div
       class="pointer-events-none absolute inset-0 opacity-40"
-      style="background: radial-gradient(circle at 50% 25%, rgba(21, 101, 191, 0.22), transparent 60%);"
+      style="background: radial-gradient(circle at 50% 25%, rgba(112, 66, 179, 0.22), transparent 60%);"
     />
 
     <div class="relative w-full max-w-[400px] space-y-6">
       <!-- Brand header -->
       <div class="flex flex-col items-center gap-3 text-center">
-        <div
-          class="grid h-12 w-12 place-items-center rounded-2xl border border-[#1565BF]/55 bg-[#1565BF]/18 text-[var(--accent-ink)] shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
-        >
-          <Server :size="22" />
-        </div>
+        <BrandMark :size="48" class="rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45)]" />
         <div>
           <h1 class="text-[22px] font-semibold tracking-tight text-[var(--fg)]">AlcorOps 模型管理平台</h1>
           <p class="mono mt-1 text-xs tracking-wider text-[var(--muted)] uppercase">
@@ -80,7 +77,7 @@ async function handleSubmit() {
               autocomplete="username"
               placeholder="admin"
               autofocus
-              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] pr-3 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#1565BF]"
+              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] pr-3 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
             />
           </div>
         </div>
@@ -95,7 +92,7 @@ async function handleSubmit() {
               :type="showPassword ? 'text' : 'password'"
               autocomplete="current-password"
               placeholder="请输入密码"
-              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] pr-10 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#1565BF]"
+              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] pr-10 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
             />
             <button
               type="button"
@@ -111,7 +108,7 @@ async function handleSubmit() {
 
         <button
           type="submit"
-          class="mt-2 h-10 w-full rounded-lg border border-white/15 bg-[var(--accent-fill)] text-sm font-semibold text-white transition-colors hover:bg-[#1d72d3] disabled:opacity-50"
+          class="mt-2 h-10 w-full rounded-lg border border-white/15 bg-[var(--accent-fill)] text-sm font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:opacity-50"
           :disabled="auth.loading"
         >
           {{ auth.loading ? '正在登录…' : '登录工作台' }}
@@ -119,7 +116,7 @@ async function handleSubmit() {
       </form>
 
       <p class="text-center text-xs text-[var(--muted)]">
-        纯离线内网控制面 · 本地 JWT 鉴权
+        内网控制面 · 本地 JWT 鉴权
       </p>
     </div>
   </div>

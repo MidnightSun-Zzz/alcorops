@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
           class="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors"
           :class="
             cluster.selectedScope === 'all'
-              ? 'border-[#1565BF]/60 bg-[#1565BF]/18 text-[var(--accent-ink)]'
+              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
           "
           @click="cluster.setScope('all')"
@@ -379,7 +379,7 @@ onBeforeUnmount(() => {
           class="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors"
           :class="
             cluster.selectedScope === no.node.id
-              ? 'border-[#1565BF]/60 bg-[#1565BF]/18 text-[var(--accent-ink)]'
+              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
           "
           @click="cluster.setScope(no.node.id)"
@@ -621,7 +621,7 @@ onBeforeUnmount(() => {
                 <button
                   v-if="auth.canOperate"
                   type="button"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1565BF]/45 bg-[#1565BF]/15 px-3 text-xs font-medium text-[var(--accent-ink)] hover:bg-[#1565BF]/25 disabled:opacity-50"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#7042B3]/45 bg-[#7042B3]/15 px-3 text-xs font-medium text-[var(--accent-ink)] hover:bg-[#7042B3]/25 disabled:opacity-50"
                   :disabled="restoringArchiveId === arc.archive_id"
                   @click="handleRestoreArchive(arc.archive_id)"
                 >

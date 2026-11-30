@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
     <!-- Page Header -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <span class="grid h-10 w-10 place-items-center rounded-xl border border-[#1565BF]/40 bg-[#1565BF]/16 text-[var(--accent-ink)]">
+        <span class="grid h-10 w-10 place-items-center rounded-xl border border-[#7042B3]/40 bg-[#7042B3]/16 text-[var(--accent-ink)]">
           <Gauge :size="20" />
         </span>
         <div>
@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
           class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors"
           :class="
             activeTab === 'launch'
-              ? 'bg-[#1565BF]/20 text-[var(--accent-ink)] shadow-[inset_0_0_0_1px_rgba(21,101,191,0.45)]'
+              ? 'bg-[#7042B3]/20 text-[var(--accent-ink)] shadow-[inset_0_0_0_1px_rgba(112, 66, 179,0.45)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
           @click="switchTab('launch')"
@@ -264,7 +264,7 @@ onBeforeUnmount(() => {
           class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors"
           :class="
             activeTab === 'history'
-              ? 'bg-[#1565BF]/20 text-[var(--accent-ink)] shadow-[inset_0_0_0_1px_rgba(21,101,191,0.45)]'
+              ? 'bg-[#7042B3]/20 text-[var(--accent-ink)] shadow-[inset_0_0_0_1px_rgba(112, 66, 179,0.45)]'
               : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
           "
           @click="switchTab('history')"
@@ -332,7 +332,7 @@ onBeforeUnmount(() => {
             <button
               v-if="compareIds.length >= 2"
               type="button"
-              class="ml-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#1565BF]/55 bg-[#1565BF]/18 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#1565BF]/28"
+              class="ml-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#7042B3]/55 bg-[#7042B3]/18 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#7042B3]/28"
               :disabled="loadingCompare"
               @click="runCompare"
             >
@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
                 v-for="r in filteredRuns"
                 :key="r.id"
                 class="cursor-pointer transition-colors"
-                :class="selectedRunId === r.id ? 'bg-[#1565BF]/10' : 'hover:bg-[var(--surface-2)]'"
+                :class="selectedRunId === r.id ? 'bg-[#7042B3]/10' : 'hover:bg-[var(--surface-2)]'"
                 @click="selectRun(r.id)"
               >
                 <td class="px-3 py-2.5 text-center" @click.stop>
@@ -415,7 +415,7 @@ onBeforeUnmount(() => {
                     :checked="compareIds.includes(r.id)"
                     :disabled="r.status !== 'succeeded' && (r.cases?.length ?? 0) === 0"
                     aria-label="勾选对比"
-                    class="h-3.5 w-3.5 accent-[#1565BF]"
+                    class="h-3.5 w-3.5 accent-[#7042B3]"
                     @change="toggleCompareId(r.id)"
                   />
                 </td>

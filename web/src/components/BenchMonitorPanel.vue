@@ -127,8 +127,8 @@ const hardwareOption = computed<EChartsCoreOption>(() => {
         smooth: true,
         showSymbol: false,
         data: avgMetric((c) => c.util_pct),
-        lineStyle: { color: '#4A9BEF', width: 2 },
-        itemStyle: { color: '#4A9BEF' },
+        lineStyle: { color: '#9D7AE8', width: 2 },
+        itemStyle: { color: '#9D7AE8' },
       },
       {
         name: '显存占用 (%)',

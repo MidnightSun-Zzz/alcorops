@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
           class="mono h-6 rounded-md border px-2 text-[11px] transition-colors"
           :class="
             selectedContainer === 'all'
-              ? 'border-[#1565BF]/60 bg-[#1565BF]/18 text-[var(--accent-ink)]'
+              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--fg)]'
           "
           @click="selectedContainer = 'all'"
@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
           class="mono h-6 rounded-md border px-2 text-[11px] transition-colors"
           :class="
             selectedContainer === cname
-              ? 'border-[#1565BF]/60 bg-[#1565BF]/18 text-[var(--accent-ink)]'
+              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--fg)]'
           "
           @click="selectedContainer = cname"
@@ -339,7 +339,7 @@ onBeforeUnmount(() => {
       <button
         v-if="!autoScroll"
         type="button"
-        class="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full border border-[#1565BF]/60 bg-[#0D1A2B]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--accent-ink)] shadow-lg backdrop-blur-sm transition-transform hover:scale-[1.03]"
+        class="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full border border-[#7042B3]/60 bg-[#1A1326]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--accent-ink)] shadow-lg backdrop-blur-sm transition-transform hover:scale-[1.03]"
         @click="autoScroll = true; scrollToBottom()"
       >
         <ArrowDown :size="12" />

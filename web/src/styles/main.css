@@ -13,17 +13,17 @@
   --fg: #FAFAFA;
   --fg-2: #C7C7D1;
   --muted: #8E8E9C;
-  --accent: #0C5CAB;
-  --accent-fill: #1565BF;
-  --accent-ink: #A8C8EC;
-  --meter: #4A9BEF;
+  --accent: #5A3494;
+  --accent-fill: #7042B3;
+  --accent-ink: #C6A9FF;
+  --meter: #9D7AE8;
   --success: #10B981;
   --warn: #F59E0B;
   --danger: #EF4444;
   --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --focus-ring: 0 0 0 3px rgba(21, 101, 191, 0.52);
+  --focus-ring: 0 0 0 3px rgba(112, 66, 179, 0.52);
 }
 
 @layer base {
@@ -47,7 +47,7 @@
   }
 
   ::selection {
-    background: rgba(21, 101, 191, 0.45);
+    background: rgba(112, 66, 179, 0.45);
     color: #fff;
   }
 

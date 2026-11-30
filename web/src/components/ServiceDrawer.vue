@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
             class="h-8 rounded-lg px-3 text-[13px] font-medium transition-colors"
             :class="
               activeTab === 'overview'
-                ? 'bg-[#1565BF]/20 text-[var(--accent-ink)]'
+                ? 'bg-[#7042B3]/20 text-[var(--accent-ink)]'
                 : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
             "
             @click="activeTab = 'overview'"
@@ -340,7 +340,7 @@ onBeforeUnmount(() => {
             class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors"
             :class="
               activeTab === 'revisions'
-                ? 'bg-[#1565BF]/20 text-[var(--accent-ink)]'
+                ? 'bg-[#7042B3]/20 text-[var(--accent-ink)]'
                 : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
             "
             @click="activeTab = 'revisions'"
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="app.multi_instance"
                 type="button"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1565BF]/45 bg-[#1565BF]/14 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#1565BF]/24"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#7042B3]/45 bg-[#7042B3]/14 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#7042B3]/24"
                 @click="emit('openAddInstance', { nodeId, app })"
               >
                 <Plus :size="14" />
@@ -378,7 +378,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="isStopped"
                 type="button"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3 text-xs font-semibold text-white hover:bg-[#1d72d3]"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3 text-xs font-semibold text-white hover:bg-[#8253C7]"
                 @click="handleAction('start')"
               >
                 <Play :size="13" />
@@ -506,7 +506,7 @@ onBeforeUnmount(() => {
                 :class="
                   app.multi_instance
                     ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--fg-2)] hover:border-amber-500/50 hover:text-amber-200'
-                    : 'border-[#1565BF]/55 bg-[#1565BF]/18 text-[var(--accent-ink)] hover:bg-[#1565BF]/30'
+                    : 'border-[#7042B3]/55 bg-[#7042B3]/18 text-[var(--accent-ink)] hover:bg-[#7042B3]/30'
                 "
                 :disabled="togglingMulti"
                 @click="handleToggleMultiInstance"

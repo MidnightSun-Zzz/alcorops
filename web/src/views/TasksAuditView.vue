@@ -126,7 +126,7 @@ function instanceStatusClass(status: string): string {
     case 'starting':
       return 'border-amber-500/35 bg-amber-500/12 text-amber-300'
     case 'config_written':
-      return 'border-[#1565BF]/45 bg-[#1565BF]/15 text-[var(--accent-ink)]'
+      return 'border-[#7042B3]/45 bg-[#7042B3]/15 text-[var(--accent-ink)]'
     case 'failed':
       return 'border-red-500/40 bg-red-500/12 text-red-300'
     default:
@@ -241,7 +241,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
-          :class="activeTab === 'tasks' ? 'bg-[#1565BF]/22 text-[var(--accent-ink)]' : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)]'"
+          :class="activeTab === 'tasks' ? 'bg-[#7042B3]/22 text-[var(--accent-ink)]' : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)]'"
           @click="switchTab('tasks')"
         >
           <Activity :size="14" />
@@ -251,7 +251,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
-          :class="activeTab === 'audit' ? 'bg-[#1565BF]/22 text-[var(--accent-ink)]' : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)]'"
+          :class="activeTab === 'audit' ? 'bg-[#7042B3]/22 text-[var(--accent-ink)]' : 'text-[var(--fg-2)] hover:bg-[var(--surface-2)]'"
           @click="switchTab('audit')"
         >
           <Shield :size="14" />
@@ -331,7 +331,7 @@ onBeforeUnmount(() => {
               v-for="t in filteredTasks"
               :key="t.id"
               class="hover:bg-[var(--surface-2)]/50"
-              :class="highlightedTaskId && t.id === highlightedTaskId ? 'bg-[#1565BF]/12' : ''"
+              :class="highlightedTaskId && t.id === highlightedTaskId ? 'bg-[#7042B3]/12' : ''"
             >
               <td class="mono px-4 py-3 align-top text-[var(--fg)]">
                 <div class="flex items-center gap-1.5">
@@ -421,7 +421,7 @@ onBeforeUnmount(() => {
                                 inst.status === 'pending')
                             "
                             type="button"
-                            class="inline-flex h-6 items-center gap-1 rounded border border-[#1565BF]/50 bg-[#1565BF]/15 px-2 text-[10.5px] font-medium text-[var(--accent-ink)] hover:bg-[#1565BF]/25 disabled:opacity-50"
+                            class="inline-flex h-6 items-center gap-1 rounded border border-[#7042B3]/50 bg-[#7042B3]/15 px-2 text-[10.5px] font-medium text-[var(--accent-ink)] hover:bg-[#7042B3]/25 disabled:opacity-50"
                             :disabled="retryingInstanceKey === `${t.id}:${inst.instance_id}`"
                             @click="retryInstance(t, inst.instance_id)"
                           >

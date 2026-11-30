@@ -207,7 +207,7 @@ async function handleCreate() {
                   class="flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors"
                   :class="
                     selectedCards.includes(card.index)
-                      ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]'
+                      ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
                       : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
                   "
                   @click="toggleCard(card.index)"
@@ -244,7 +244,7 @@ async function handleCreate() {
               </button>
               <button
                 type="submit"
-                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white hover:bg-[#1d72d3] disabled:opacity-50"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white hover:bg-[#8253C7] disabled:opacity-50"
                 :disabled="submitting"
               >
                 <Plus :size="14" />
