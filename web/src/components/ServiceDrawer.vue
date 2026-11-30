@@ -87,7 +87,7 @@ const opsCommands = computed(() => {
   const primary = instance.value.containers?.[0]?.name || instance.value.project
   const cmds: { label: string; cmd: string }[] = [
     { label: '查看实时日志', cmd: `docker logs -f --tail 200 ${primary}` },
-    { label: 'svcctl 状态检查', cmd: `svcctl status ${instance.value.ref}` },
+    { label: '容器状态检查', cmd: `docker compose -p ${instance.value.project} ps` },
   ]
   if (instance.value.port && app.value.network?.health_path) {
     cmds.push({

@@ -1433,7 +1433,7 @@ onMounted(async () => {
           </div>
 
           <p class="mt-auto text-[11px] leading-relaxed text-[var(--muted)]">
-            若本地离线镜像不存在、权重目录缺失或 <span class="mono">docker compose config --quiet</span> 不通过，节点 Agent 将自动回滚清理目录并报告错误。
+            若本地离线镜像不存在、权重目录缺失或 <span class="mono">docker compose config --quiet</span> 不通过，节点代理将自动回滚清理目录并报告错误。
           </p>
         </aside>
       </div>

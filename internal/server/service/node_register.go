@@ -107,6 +107,6 @@ func (s *Service) IssueManualAgentToken(nodeID string) (string, error) {
 	return s.Store.RotateNodeToken(nodeID)
 }
 
-var errAgentInstalled = errors.New("节点已安装 Agent")
+var errAgentInstalled = errors.New("节点已安装节点代理")
 
 func IsAgentInstalledError(err error) bool { return errors.Is(err, errAgentInstalled) }

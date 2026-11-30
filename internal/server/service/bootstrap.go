@@ -315,7 +315,7 @@ func (s *Service) StartBootstrapNode(
 		action = "agent_uninstall"
 		steps = []protocol.BootstrapStep{
 			{Name: "ssh_connect", Label: "连接节点", Status: "pending"},
-			{Name: "remove_agent", Label: "停止并卸载 Agent 服务", Status: "pending"},
+			{Name: "remove_agent", Label: "停止并卸载节点代理服务", Status: "pending"},
 			{Name: "verify_offline", Label: "确认节点已断开", Status: "pending"},
 		}
 	}
@@ -327,7 +327,7 @@ func (s *Service) StartBootstrapNode(
 		Action:      action,
 		Status:      "running",
 		PayloadJSON: string(sanitizedBytes),
-		ResultJSON:  encodeBootstrapProgress(steps, "Agent 任务已启动", false),
+		ResultJSON:  encodeBootstrapProgress(steps, "节点代理任务已启动", false),
 		OperatorID:  operator.ID,
 	})
 	if err != nil {
@@ -426,22 +426,22 @@ func (s *Service) executeBootstrap(
 
 	if plan.Operation == "uninstall" {
 		setStep(0, "done", connectDetail, "已连接节点")
-		setStep(1, "running", "", "正在停止并卸载 Agent")
+		setStep(1, "running", "", "正在停止并卸载节点代理")
 		command := "bash -c " + quoteShellArgument(uninstallAgentScript) +
 			" alcorops-agent-uninstall /etc/systemd/system/alcorops-agent.service /usr/local/bin/alcorops-agent /etc/alcorops-agent/agent.env " +
 			quoteShellArgument(nodeID)
 		if out, err := runRoot(command); err != nil {
-			failAt(1, fmt.Errorf("卸载 Agent 失败: %w (%s)", err, strings.TrimSpace(out)))
+			failAt(1, fmt.Errorf("卸载节点代理失败: %w (%s)", err, strings.TrimSpace(out)))
 			return
 		}
-		setStep(1, "done", "", "节点已卸载 Agent")
-		setStep(2, "running", "", "正在确认 Agent 已离线")
+		setStep(1, "done", "", "已卸载节点代理")
+		setStep(2, "running", "", "正在确认节点代理已离线")
 		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		for s.Hub.IsOnline(nodeID) {
 			select {
 			case <-waitCtx.Done():
-				failAt(2, fmt.Errorf("卸载命令已完成，Agent 隧道仍在线"))
+				failAt(2, fmt.Errorf("卸载命令已完成，节点代理隧道仍在线"))
 				return
 			case <-time.After(250 * time.Millisecond):
 			}
@@ -451,8 +451,8 @@ func (s *Service) executeBootstrap(
 			return
 		}
 		s.Hub.Disconnect(nodeID)
-		setStep(2, "done", "", "已确认 Agent 卸载并离线")
-		_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "Agent 已卸载，可以删除节点", false), "")
+		setStep(2, "done", "", "已确认节点代理卸载并离线")
+		_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "节点代理已卸载，可以删除节点", false), "")
 		return
 	}
 
@@ -595,8 +595,8 @@ systemctl is-active --quiet alcorops-agent.service
 				lastVerifyErr = vErr
 			} else {
 				detail := formatVerifiedHeartbeatDetail(snap)
-				setStep(4, "done", detail, "Agent 已上线并通过心跳校验")
-				_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "Agent 已上线并通过心跳校验", rotated), "")
+				setStep(4, "done", detail, "节点代理已上线并通过心跳校验")
+				_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "节点代理已上线并通过心跳校验", rotated), "")
 				return
 			}
 		}
@@ -637,7 +637,11 @@ func verifyBootstrapHeartbeat(snap protocol.HeartbeatPayload, roots agentRoots, 
 func formatVerifiedHeartbeatDetail(snap protocol.HeartbeatPayload) string {
 	parts := make([]string, 0, 4)
 	if snap.AgentVersion != "" {
-		parts = append(parts, "v"+snap.AgentVersion)
+		v := snap.AgentVersion
+		if v[0] >= '0' && v[0] <= '9' {
+			v = "v" + v
+		}
+		parts = append(parts, v)
 	}
 	if snap.AppsRoot != "" {
 		parts = append(parts, "apps="+snap.AppsRoot)

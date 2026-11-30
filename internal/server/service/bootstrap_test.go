@@ -682,3 +682,12 @@ func TestUninstallPreservesWorkloadsAndVerifiesNode(t *testing.T) {
 		t.Fatalf("uninstall changed managed workloads: %q (%v)", data, err)
 	}
 }
+
+func TestFormatVerifiedHeartbeatDetailVersionPrefix(t *testing.T) {
+	for in, want := range map[string]string{"0.1.0": "v0.1.0", "v0.1.0": "v0.1.0", "V0.1.0.261130B": "V0.1.0.261130B"} {
+		got := formatVerifiedHeartbeatDetail(protocol.HeartbeatPayload{AgentVersion: in})
+		if !strings.HasPrefix(got, want) || strings.HasPrefix(got, "v"+want) {
+			t.Errorf("version %q: got %q, want prefix %q", in, got, want)
+		}
+	}
+}

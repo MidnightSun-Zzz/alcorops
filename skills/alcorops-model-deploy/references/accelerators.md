@@ -1,4 +1,6 @@
-# Accelerator Configuration Reference (Hygon DCU / NVIDIA GPU / CPU)
+# Accelerator Configuration Reference
+
+The node daemon auto-detects, in order: Hygon DCU (`hy-smi`), NVIDIA GPU (`nvidia-smi`), Huawei Ascend NPU (`npu-smi`), Cambricon MLU (`cnmon`), AMD ROCm (`rocm-smi`), Moore Threads MUSA (`mthreads-gmi`), then CPU. Force a choice with `ALCOROPS_ACCELERATOR=dcu|nvidia|ascend|mlu|rocm|musa|cpu` in the daemon environment. Built-in templates exist only for DCU, NVIDIA, and CPU; `service.yaml` `accelerator.type` currently documents `dcu | nvidia | cpu`.
 
 ## 1. Hygon DCU (ROCm / DTK, e.g., Kylin V10)
 
@@ -40,7 +42,7 @@ Notes:
 ### Special DRI Device Passthrough (`allocation: dri-device`, e.g., MinerU)
 When an engine requires explicit `/dev/dri/cardX` and `/dev/dri/renderDX` device nodes instead of exposing all `/dev/dri`:
 1. Set `accelerator.allocation: dri-device` and `lifecycle.pre_start_hook: hooks/pre-start.sh` in `service.yaml`.
-2. In `hooks/pre-start.sh`, resolve PCI bus via `hy-smi -d "$SVC_DEVICES" --showbus` and echo `KEY=VALUE` lines (`CARD_NODE=...`, `RENDER_NODE=...`) to stdout. Both `alcorops-agent` and `svcctl` execute the hook and inject the printed variables into `docker compose`.
+2. In `hooks/pre-start.sh`, resolve PCI bus via `hy-smi -d "$SVC_DEVICES" --showbus` and echo `KEY=VALUE` lines (`CARD_NODE=...`, `RENDER_NODE=...`) to stdout. `alcorops-agent` executes the hook and injects the printed variables into `docker compose`.
 
 ## 2. NVIDIA GPU (CUDA + NVIDIA Container Toolkit)
 
@@ -60,7 +62,20 @@ environment:
 ```
 (Or use Compose `deploy.resources.reservations.devices` with `driver: nvidia` and `device_ids` if preferred on the target Docker version, keeping `SVC_DEVICES` as the single source of truth.)
 
-## 3. CPU-Only Services (`accelerator.type: cpu`, `allocation: none`)
+## 3. Other Detected Accelerators (no built-in template)
+
+Start from `templates/custom-http/`, keep `SVC_DEVICES` as the single source of truth, and pass it to the vendor's visibility variable. Inspect with the vendor tool first:
+
+| Vendor | Inspect | Typical visibility env / devices |
+| --- | --- | --- |
+| Huawei Ascend NPU | `npu-smi info` | `ASCEND_VISIBLE_DEVICES`, `/dev/davinci*`, `/dev/davinci_manager`, `/dev/devmm_svm`, `/dev/hisi_hdc` |
+| Cambricon MLU | `cnmon` | `MLU_VISIBLE_DEVICES`, `/dev/cambricon_*` |
+| AMD ROCm | `rocm-smi` | `HIP_VISIBLE_DEVICES`, `/dev/kfd`, `/dev/dri` |
+| Moore Threads MUSA | `mthreads-gmi` | `MTHREADS_VISIBLE_DEVICES` (mthreads container runtime) |
+
+Confirm image-specific requirements with the user before deploying; these are starting points, not validated templates.
+
+## 4. CPU-Only Services (`accelerator.type: cpu`, `allocation: none`)
 
 - Set `SVC_DEVICES=` (empty) and label `alcorops.accelerator: "cpu"`, `alcorops.devices: ""`.
 - Always bound CPU threads and memory (`cpus`, `mem_limit`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`) to avoid starving GPU/DCU host feeders.

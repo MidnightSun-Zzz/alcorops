@@ -29,7 +29,7 @@ var (
 func initialUpgradeSteps() []protocol.BootstrapStep {
 	return []protocol.BootstrapStep{
 		{Name: "push_binary", Label: "通过隧道推送并校验新版二进制", Status: "pending"},
-		{Name: "restart_agent", Label: "触发节点 Agent 平滑重启", Status: "pending"},
+		{Name: "restart_agent", Label: "触发节点代理平滑重启", Status: "pending"},
 		{Name: "verify_online", Label: "验证节点重新上线与新版本心跳", Status: "pending"},
 	}
 }
@@ -171,7 +171,7 @@ func (s *Service) executeAgentUpgrade(
 	}
 
 	// Step 1: Push binary & verify on node
-	setStep(0, "running", fmt.Sprintf("%s (%s, %.1f MiB)", filepath.Base(pkg.path), arch, float64(binSize)/(1024*1024)), "正在通过 Yamux 隧道推送新版 Agent 并校验…")
+	setStep(0, "running", fmt.Sprintf("%s (%s, %.1f MiB)", filepath.Base(pkg.path), arch, float64(binSize)/(1024*1024)), "正在通过 Yamux 隧道推送新版节点代理并校验…")
 	f, err := os.Open(pkg.path)
 	if err != nil {
 		failAt(0, fmt.Errorf("open binary %s: %w", pkg.path, err))
@@ -201,7 +201,7 @@ func (s *Service) executeAgentUpgrade(
 	if upgradeResp.BackupPath != "" {
 		pushDetail += " · 已备份 .bak"
 	}
-	setStep(0, "done", pushDetail, "新版 Agent 校验通过并完成原子替换")
+	setStep(0, "done", pushDetail, "新版节点代理校验通过并完成原子替换")
 
 	// Step 2: Agent self-restarting via systemd
 	setStep(1, "done", "已触发进程重启 (systemd Restart=always)", "旧进程已触发重启，等待新版本重连")
@@ -224,8 +224,8 @@ func (s *Service) executeAgentUpgrade(
 				cancel()
 				if confirmErr == nil {
 					detail := formatVerifiedHeartbeatDetail(snap)
-					setStep(2, "done", detail, "新版 Agent 已上线并确认升级")
-					_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "新版 Agent 已上线并确认升级", false), "")
+					setStep(2, "done", detail, "新版节点代理已上线并确认升级")
+					_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "新版节点代理已上线并确认升级", false), "")
 					return
 				}
 				break
@@ -240,7 +240,7 @@ func (s *Service) executeAgentUpgrade(
 	}
 
 	if confirmErr == nil {
-		confirmErr = fmt.Errorf("新版 Agent 未在 35 秒内通过回连验证")
+		confirmErr = fmt.Errorf("新版节点代理未在 35 秒内通过回连验证")
 	}
 	setStep(2, "running", confirmErr.Error(), "升级未确认，等待节点自动恢复上一版本")
 	recoveryDeadline := acceptedAt.Add(protocol.AgentUpgradeRollbackDelay + 20*time.Second)

@@ -692,7 +692,7 @@ func (s *Store) UpdateNodeMeta(nodeID string, displayName, sshHost, sshUser, sta
 	})
 }
 
-var ErrNodeAgentNotUninstalled = errors.New("请先卸载节点上的 Agent，并等待操作完成")
+var ErrNodeAgentNotUninstalled = errors.New("请先卸载节点代理，并等待操作完成")
 
 func (s *Store) DeleteNode(nodeID string) error {
 	result, err := s.db.Exec(`DELETE FROM nodes WHERE id = ? AND agent_uninstalled = 1 AND NOT EXISTS (

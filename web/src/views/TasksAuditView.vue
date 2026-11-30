@@ -293,9 +293,9 @@ onBeforeUnmount(() => {
           <option value="restart">restart（重启）</option>
           <option value="recreate">recreate（重建）</option>
           <option value="bootstrap">bootstrap（装机）</option>
-          <option value="agent_upgrade">升级 Agent</option>
-          <option value="agent_reinstall">重装 Agent</option>
-          <option value="agent_uninstall">卸载 Agent</option>
+          <option value="agent_upgrade">升级节点代理</option>
+          <option value="agent_reinstall">重装节点代理</option>
+          <option value="agent_uninstall">卸载节点代理</option>
         </select>
         <select
           v-model="taskStatusFilter"

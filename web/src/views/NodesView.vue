@@ -82,9 +82,9 @@ const bootstrapOpen = ref(false)
 const bootstrapTargetNode = ref<NodeOverview | null>(null)
 const bootstrapOperation = ref<AgentSSHOperation>('install')
 const operationLabels: Record<AgentSSHOperation, string> = {
-  install: '安装 Agent',
-  reinstall: '重新安装 Agent',
-  uninstall: '卸载 Agent',
+  install: '安装节点代理',
+  reinstall: '重新安装节点代理',
+  uninstall: '卸载节点代理',
 }
 const bootstrapLabel = computed(() => operationLabels[bootstrapOperation.value])
 const bootstrapServerWSURL = ref('')
@@ -154,7 +154,7 @@ function agentActionDisabled(action: NodeAgentAction, no: NodeOverview): boolean
 
 function agentActionHint(action: NodeAgentAction, no: NodeOverview): string {
   if (agentActionDisabled(action, no)) return '节点未连接，请先编辑节点'
-  if (action === 'upgrade') return `升级 Agent · 可更新至 ${no.agent_target_version}`
+  if (action === 'upgrade') return `升级节点代理 · 可更新至 ${no.agent_target_version}`
   if (action === 'guide') return '手工安装指引'
   return operationLabels[action]
 }
@@ -505,7 +505,7 @@ async function openManualGuide(no: NodeOverview) {
   try {
     manualGuideToken.value = (await api.issueAgentToken(no.node.id)).agent_token
   } catch (err) {
-    toast.push('error', '生成 Agent Token 失败', errorText(err))
+    toast.push('error', '生成节点代理 Token 失败', errorText(err))
   }
 }
 
@@ -665,7 +665,7 @@ onBeforeUnmount(() => {
               class="grid h-7 w-7 place-items-center rounded-md border border-red-500/35 text-red-400 hover:bg-red-500/12 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="删除节点"
               :disabled="no.online || !no.node.agent_uninstalled"
-              :title="no.node.agent_uninstalled && !no.online ? '删除节点' : '请先卸载 Agent'"
+              :title="no.node.agent_uninstalled && !no.online ? '删除节点' : '请先卸载节点代理'"
               @click="deleteNodeTarget = no"
             >
               <Trash2 :size="13" />
@@ -683,7 +683,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-t border-[var(--border-soft)] pt-2.5">
-          <div role="group" aria-label="Agent 操作" class="flex flex-wrap gap-1.5">
+          <div role="group" aria-label="节点代理操作" class="flex flex-wrap gap-1.5">
             <button
               v-for="action in agentActions(no)"
               :key="action"
@@ -715,7 +715,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="mono ml-auto min-w-0 text-right text-[11.5px] text-[var(--fg-2)]">
             <div class="break-all">
-              Agent {{ agentStatusLabel(no) }}
+              节点代理 {{ agentStatusLabel(no) }}
             </div>
             <div v-if="!no.online && hasInstalledAgent(no) && no.node.last_seen_at" class="text-[10px] text-[var(--muted)]">
               上次上报 {{ new Date(no.node.last_seen_at).toLocaleString() }}
@@ -955,7 +955,7 @@ onBeforeUnmount(() => {
             </div>
 
             <p v-if="bootstrapOperation === 'uninstall'" class="text-[var(--fg-2)]">
-              将停止并移除 Agent，推理容器与数据目录保留。
+              将停止并移除节点代理，推理容器与数据目录保留。
             </p>
             <div v-else class="space-y-1">
               <label class="block text-xs font-medium text-[var(--fg-2)]">控制面地址</label>
@@ -1091,7 +1091,7 @@ onBeforeUnmount(() => {
             <div class="flex items-start justify-between gap-4 border-b border-[var(--border-soft)] pb-3">
               <div>
                 <h3 class="text-base font-semibold text-[var(--fg)]">
-                  免 SSH 隧道升级 Agent · <span class="mono">{{ upgradeTargetNode.node.id }}</span>
+                  免 SSH 隧道升级节点代理 · <span class="mono">{{ upgradeTargetNode.node.id }}</span>
                 </h3>
                 <p class="mt-0.5 text-[var(--muted)]">
                   通过现有 WebSocket/Yamux 隧道直接下发新版二进制并校验重启，无需 SSH 跳板机与凭证。
@@ -1116,7 +1116,7 @@ onBeforeUnmount(() => {
             <div class="flex items-start gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-200">
               <ShieldCheck :size="15" class="mt-0.5 shrink-0 text-emerald-400" />
               <span>
-                Agent 重启后会验证回连。验证超时会自动恢复上一版本。
+                节点代理重启后会验证回连。验证超时会自动恢复上一版本。
               </span>
             </div>
 

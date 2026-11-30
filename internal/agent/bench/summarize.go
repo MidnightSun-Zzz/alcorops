@@ -444,7 +444,7 @@ func buildBenchmarkReportMD(
 	return b.String()
 }
 
-// FormatCaseName produces deterministic case directory names matching svcctl convention.
+// FormatCaseName produces deterministic case directory names for benchmark result directories.
 func FormatCaseName(idx int, c protocol.BenchCaseSpec) string {
 	return fmt.Sprintf("c%d-p%d-in%d-out%d", idx, c.Parallel, c.MinPromptLength, c.MaxTokens)
 }

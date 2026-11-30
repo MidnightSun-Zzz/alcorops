@@ -7,19 +7,19 @@ This reference is self-contained for air-gapped deployment on AlcorOps compute n
 ```text
 /data/ai/
 ├── apps/                       # Managed long-running inference services (flat 1-level)
-│   └── <app-id>/
-│       ├── service.yaml        # Required: service metadata manifest
-│       ├── compose.yaml        # Required: single-instance compose template
-│       ├── instances/          # Required: per-instance .env files (chmod 600)
-│       │   ├── 1.env
-│       │   └── 2.env           # Optional for multi_instance: true
-│       ├── .env.example        # Recommended: sanitized template
-│       ├── config/             # Optional: mounted static config files
-│       ├── hooks/pre-start.sh  # Optional: dynamic env resolver (stdout KEY=VALUE)
-│       ├── build/              # Optional: offline Dockerfile / app source
-│       └── .revisions/         # Auto-maintained config snapshots for rollback
+│   ├── <app-id>/
+│   │   ├── service.yaml        # Required: service metadata manifest
+│   │   ├── compose.yaml        # Required: single-instance compose template
+│   │   ├── instances/          # Required: per-instance .env files (chmod 600)
+│   │   │   ├── 1.env
+│   │   │   └── 2.env           # Optional for multi_instance: true
+│   │   ├── .env.example        # Recommended: sanitized template
+│   │   ├── config/             # Optional: mounted static config files
+│   │   ├── hooks/pre-start.sh  # Optional: dynamic env resolver (stdout KEY=VALUE)
+│   │   ├── build/              # Optional: offline Dockerfile / app source
+│   │   └── .revisions/         # Auto-maintained config snapshots for rollback
+│   └── .archive/               # Retired services moved here by the archive action (do not edit)
 ├── bench/                      # EvalScope offline concurrency benchmark runner
-├── bin/svcctl                  # Optional CLI fallback (symlinked to /usr/local/bin/svcctl)
 ├── models/                     # Read-only model weights (shared by apps & bench)
 ├── cache/                      # Runtime caches (isolated per app & instance)
 ├── logs/                       # Host-mounted app logs
@@ -35,7 +35,7 @@ name: My LLM Service (vLLM)     # Display name
 category: llm                   # llm | embedding | reranker | ocr | asr | tts | document | custom
 runtime: vllm                   # vllm | sglang | paddlex | funasr | mineru | paddlespeech | ollama | custom
 topology: single                # single | stack
-multi_instance: true            # true allows instances/2.env, 3.env...
+multi_instance: true            # true allows instances/2.env, 3.env... (compose must use ${COMPOSE_PROJECT_NAME} and ${<port_env>})
 
 accelerator:
   type: dcu                     # dcu | nvidia | cpu
@@ -77,7 +77,7 @@ api:
 
 ## 3. Contract 2: Standard `instances/<n>.env` Variables
 
-File permissions MUST be `0600`. Sensitive keys containing `KEY`, `SECRET`, `PASS`, or `TOKEN` are masked by `alcorops-agent` and `alcorops-server`.
+File permissions MUST be `0600`. The node daemon (`alcorops-agent`) and `alcorops-server` mask keys whose names contain `KEY`, `SECRET`, `PASS`, or `TOKEN`, plus any key named by `api.api_key_env` or `network.health_auth_env` in `service.yaml`.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
@@ -126,13 +126,12 @@ File permissions MUST be `0600`. Sensitive keys containing `KEY`, `SECRET`, `PAS
      alcorops.devices: "${SVC_DEVICES}"
      alcorops.port: "${SVC_PORT}"
    ```
-5. **Config drift detection**: When a running container's `alcorops.devices`, `alcorops.port`, `alcorops.service.version`, or image differs from `instances/<n>.env`, `alcorops-agent` flags drift until the instance is recreated (`docker compose --pull never up -d --force-recreate --remove-orphans`).
+5. **Multi-instance rules** (enforced by deploy preflight when `multi_instance: true` or 2+ instances): reference `${COMPOSE_PROJECT_NAME}` and the `network.port_env` variable, and never hardcode `container_name` (derive it from `${COMPOSE_PROJECT_NAME}`).
+6. **Config drift detection**: When a running container's `alcorops.devices`, `alcorops.port`, `alcorops.service.version`, or image differs from `instances/<n>.env`, `alcorops-agent` flags drift until the instance is recreated (`docker compose --pull never up -d --force-recreate --remove-orphans`).
 
 ## 5. Offline EvalScope Benchmarking (`/data/ai/bench/`)
 
 Benchmarks are decoupled from `/data/ai/apps/` because they are transient jobs rather than resident services.
 - Mounts `/data/ai/models:/models:ro` so any app with `SVC_MODEL_HOST_DIR` inside `/data/ai/models` gets automatic tokenizer mapping.
 - Non-invasive: never stops or modifies running model containers.
-- CLI usage:
-  - `svcctl bench <app-id>#1 --preset smoke`
-  - `svcctl bench <app-id>#1 --parallel 1,4,8,16 --in 1024 --out 512 --num 32`
+- Launch from the Web Workbench (Benchmarks) or `POST /api/v1/benchmarks`; presets via `GET /api/v1/benchmarks/presets`.
