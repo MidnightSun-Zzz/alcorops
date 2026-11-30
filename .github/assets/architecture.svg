@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="400" viewBox="0 20 1000 400" role="img" aria-labelledby="title">
+  <title id="title">AlcorOps 架构</title>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .h { font-size: 16px; font-weight: 600; }
+      .s { font-size: 13px; }
+      .t { font-size: 12px; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5E5670"/>
+    </marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7042B3"/>
+    </marker>
+    <marker id="ae" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7042B3"/>
+    </marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#20182F" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+
+  <rect x="0.5" y="20.5" width="999" height="399" rx="16" fill="#FFFFFF" stroke="#DDD6E8"/>
+
+  <!-- 使用方 -->
+  <text x="40" y="58" class="t" fill="#5E5670" letter-spacing="1">使用方</text>
+
+  <g filter="url(#sh)">
+    <rect x="40" y="110" width="190" height="76" rx="12" fill="#F7F5FA" stroke="#DDD6E8"/>
+  </g>
+  <circle cx="74" cy="148" r="16" fill="#ECE8F1"/>
+  <rect x="65" y="141" width="18" height="13" rx="2" fill="none" stroke="#20182F" stroke-width="1.8"/>
+  <line x1="70" y1="158" x2="78" y2="158" stroke="#20182F" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="102" y="143" class="h" fill="#20182F">浏览器</text>
+  <text x="102" y="164" class="t" fill="#5E5670">运维人员日常操作</text>
+
+  <g filter="url(#sh)">
+    <rect x="40" y="254" width="190" height="76" rx="12" fill="#F7F5FA" stroke="#DDD6E8"/>
+  </g>
+  <circle cx="74" cy="292" r="16" fill="#EFE7FB"/>
+  <rect x="65" y="285" width="18" height="14" rx="4" fill="none" stroke="#7042B3" stroke-width="1.8"/>
+  <circle cx="70.5" cy="292" r="1.8" fill="#7042B3"/>
+  <circle cx="77.5" cy="292" r="1.8" fill="#7042B3"/>
+  <line x1="74" y1="281" x2="74" y2="285" stroke="#7042B3" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="102" y="287" class="h" fill="#20182F">AI 助手</text>
+  <text x="102" y="308" class="t" fill="#5E5670">按部署 skill 调用 API</text>
+
+  <!-- 控制台主机 -->
+  <text x="290" y="58" class="t" fill="#5E5670" letter-spacing="1">控制台主机 · Docker 容器</text>
+  <rect x="290" y="74" width="240" height="320" rx="14" fill="#F7F5FA" stroke="#D8CFE6"/>
+
+  <g filter="url(#sh)">
+    <rect x="310" y="100" width="200" height="72" rx="12" fill="#20182F"/>
+  </g>
+  <text x="410" y="131" text-anchor="middle" class="h mono" fill="#FFFFFF">alcorops-server</text>
+  <text x="410" y="154" text-anchor="middle" class="s" fill="#C6A9FF">控制台</text>
+
+  <g class="s" fill="#20182F" text-anchor="middle">
+    <rect x="310" y="192" width="96" height="34" rx="8" fill="#FFFFFF" stroke="#D8CFE6"/>
+    <text x="358" y="214">Web 界面</text>
+    <rect x="414" y="192" width="96" height="34" rx="8" fill="#FFFFFF" stroke="#D8CFE6"/>
+    <text x="462" y="214">REST API</text>
+    <rect x="310" y="236" width="96" height="34" rx="8" fill="#FFFFFF" stroke="#D8CFE6"/>
+    <text x="358" y="258">SQLite</text>
+    <rect x="414" y="236" width="96" height="34" rx="8" fill="#FFFFFF" stroke="#D8CFE6"/>
+    <text x="462" y="258">审计日志</text>
+  </g>
+  <line x1="310" y1="292" x2="510" y2="292" stroke="#E4DDEE"/>
+  <text x="410" y="318" text-anchor="middle" class="t" fill="#5E5670">节点 · 服务 · 任务 · 压测记录</text>
+  <text x="410" y="340" text-anchor="middle" class="t" fill="#5E5670">节点密码加密保存</text>
+  <text x="410" y="362" text-anchor="middle" class="t" fill="#5E5670">内置部署向导与服务模板</text>
+
+  <!-- 算力节点（叠放表示多台） -->
+  <text x="650" y="58" class="t" fill="#5E5670" letter-spacing="1">算力节点 × N</text>
+  <rect x="670" y="64" width="300" height="320" rx="14" fill="#F9F7FC" stroke="#E6DDF2"/>
+  <rect x="660" y="69" width="300" height="320" rx="14" fill="#F6F2FB" stroke="#DACCEE"/>
+  <rect x="650" y="74" width="300" height="320" rx="14" fill="#F3EEFA" stroke="#B9A2DD"/>
+
+  <g filter="url(#sh)">
+    <rect x="674" y="100" width="252" height="72" rx="12" fill="#7042B3"/>
+  </g>
+  <text x="800" y="131" text-anchor="middle" class="h mono" fill="#FFFFFF">alcorops-agent</text>
+  <text x="800" y="154" text-anchor="middle" class="s" fill="#E9DDFF">节点代理 · systemd</text>
+
+  <line x1="800" y1="172" x2="800" y2="198" stroke="#7042B3" stroke-width="1.8" marker-end="url(#ae)"/>
+
+  <rect x="674" y="202" width="252" height="104" rx="12" fill="#FFFFFF" stroke="#B9A2DD"/>
+  <text x="692" y="228" class="s mono" fill="#20182F">docker compose</text>
+  <text x="908" y="228" text-anchor="end" class="t" fill="#5E5670">模型服务</text>
+  <g class="t" text-anchor="middle" fill="#4E2C80">
+    <rect x="692" y="246" width="66" height="28" rx="6" fill="#F3EEFA"/>
+    <text x="725" y="264">vLLM</text>
+    <rect x="767" y="246" width="66" height="28" rx="6" fill="#F3EEFA"/>
+    <text x="800" y="264">SGLang</text>
+    <rect x="842" y="246" width="66" height="28" rx="6" fill="#F3EEFA"/>
+    <text x="875" y="264">PaddleX</text>
+  </g>
+  <text x="692" y="294" class="t" fill="#5E5670">快照 · 回滚 · 压测</text>
+
+  <g class="t" text-anchor="middle" fill="#20182F">
+    <rect x="674" y="326" width="96" height="30" rx="15" fill="#FFFFFF" stroke="#B9A2DD"/>
+    <text x="722" y="345">NVIDIA GPU</text>
+    <rect x="778" y="326" width="84" height="30" rx="15" fill="#FFFFFF" stroke="#B9A2DD"/>
+    <text x="820" y="345">海光 DCU</text>
+    <rect x="870" y="326" width="56" height="30" rx="15" fill="#FFFFFF" stroke="#B9A2DD"/>
+    <text x="898" y="345">CPU</text>
+  </g>
+  <text x="800" y="376" text-anchor="middle" class="t" fill="#5E5670">amd64 / arm64</text>
+  <!-- 使用方 → 控制台 -->
+  <path d="M230,148 C262,148 270,136 306,136" fill="none" stroke="#5E5670" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M230,292 C270,292 266,160 306,160" fill="none" stroke="#5E5670" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="244" y="138" class="t mono" fill="#5E5670">HTTP</text>
+  <text x="238" y="312" class="t mono" fill="#5E5670">REST</text>
+
+  <!-- 控制台 ↔ 节点代理 -->
+  <line x1="514" y1="124" x2="670" y2="124" stroke="#7042B3" stroke-width="2" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="592" y="114" text-anchor="middle" class="t" fill="#7042B3">WebSocket 长连接</text>
+  <line x1="512" y1="152" x2="670" y2="152" stroke="#5E5670" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ag)"/>
+  <text x="592" y="172" text-anchor="middle" class="t" fill="#5E5670">SSH 装机 / 升级</text>
+
+</svg>
