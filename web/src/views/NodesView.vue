@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
-  AlertTriangle,
   ArrowUpCircle,
   CheckCircle2,
   Copy,
+  KeyRound,
   Loader2,
   PackageMinus,
   Pencil,
@@ -35,31 +35,39 @@ const nodeBusy = ref(false)
 // Register Node
 const createNodeOpen = ref(false)
 const createJumpOpen = ref(false)
-const newNode = reactive({
-  id: '',
-  display_name: '',
-  ssh_host: '',
-  ssh_port: 22,
-  ssh_user: 'root',
-  jump_host: '',
-  jump_port: 22,
-  jump_user: 'root',
-  apps_root: '/data/ai/apps',
-  models_root: '/data/ai/models',
-  bench_root: '/data/ai/bench',
-})
-const createdTokenInfo = ref<{ nodeId: string; token: string } | null>(null)
+const createError = ref('')
+function emptyNewNode() {
+  return {
+    id: '',
+    display_name: '',
+    ssh_host: '',
+    ssh_port: 22,
+    ssh_user: 'root',
+    password: '',
+    jump_host: '',
+    jump_port: 22,
+    jump_user: 'root',
+    jump_password: '',
+    apps_root: '/data/ai/apps',
+    models_root: '/data/ai/models',
+    bench_root: '/data/ai/bench',
+  }
+}
+const newNode = reactive(emptyNewNode())
 
 // Edit Node
 const editNodeTarget = ref<NodeOverview | null>(null)
+const editError = ref('')
 const editForm = reactive({
   display_name: '',
   ssh_host: '',
   ssh_port: 22,
   ssh_user: 'root',
+  password: '',
   jump_host: '',
   jump_port: 22,
   jump_user: 'root',
+  jump_password: '',
   apps_root: '',
   models_root: '',
   bench_root: '',
@@ -75,35 +83,11 @@ const bootstrapTargetNode = ref<NodeOverview | null>(null)
 const bootstrapOperation = ref<AgentSSHOperation>('install')
 const operationLabels: Record<AgentSSHOperation, string> = {
   install: '安装 Agent',
-  upgrade: '升级 Agent',
   reinstall: '重新安装 Agent',
   uninstall: '卸载 Agent',
 }
 const bootstrapLabel = computed(() => operationLabels[bootstrapOperation.value])
-const resetAgentConfig = ref(false)
-const configureAgent = computed(() => bootstrapOperation.value === 'install' || resetAgentConfig.value)
-const bootstrapForm = reactive({
-  ssh_host: '',
-  ssh_port: 22,
-  ssh_user: 'root',
-  host_fingerprint: '',
-  jump_fingerprint: '',
-  auth_method: 'key' as 'key' | 'password',
-  password: '',
-  use_jump: false,
-  jump_host: '',
-  jump_port: 22,
-  jump_user: 'root',
-  jump_auth_method: 'same' as 'same' | 'key' | 'password',
-  jump_password: '',
-  server_ws_url: '',
-  agent_token: '',
-  rotate_token: true,
-  apps_root: '/data/ai/apps',
-  models_root: '/data/ai/models',
-  bench_root: '/data/ai/bench',
-  use_sudo: false,
-})
+const bootstrapServerWSURL = ref('')
 const bootstrapBusy = ref(false)
 const bootstrapError = ref('')
 const bootstrapTask = ref<Task | null>(null)
@@ -119,24 +103,26 @@ let upgradePollTimer: number | null = null
 
 const manualGuideNode = ref<NodeOverview | null>(null)
 const manualGuideArch = ref<'amd64' | 'arm64'>('amd64')
-
-function looksLikeSSHAlias(host: string): boolean {
-  const h = host.trim()
-  if (!h) return false
-  if (h.toLowerCase() === 'localhost') return false
-  if (h.includes('.') || h.includes(':')) return false
-  return true
-}
+const manualGuideToken = ref('')
 
 function hasInstalledAgent(no: NodeOverview): boolean {
-  return !no.node.agent_uninstalled && Boolean(no.node.agent_version || no.node.last_seen_at)
+  return !no.node.agent_uninstalled
+}
+
+function agentStatusLabel(no: NodeOverview): string {
+  if (no.node.agent_uninstalled) return no.node.last_seen_at ? '已卸载' : '未安装'
+  return no.node.agent_version || '待接入'
+}
+
+function canTunnelUpgrade(no: NodeOverview): boolean {
+  return !!(no.tunnel_upgrade && no.agent_update_available)
 }
 
 function startUpgrade(no: NodeOverview) {
-  if (no.tunnel_upgrade && no.agent_update_available) {
+  if (canTunnelUpgrade(no)) {
     openUpgradeModal(no)
   } else {
-    openBootstrapModal(no, 'upgrade')
+    openBootstrapModal(no, 'reinstall')
   }
 }
 
@@ -151,26 +137,32 @@ const agentActionIcons = {
 type NodeAgentAction = keyof typeof agentActionIcons
 
 function agentActions(no: NodeOverview): NodeAgentAction[] {
+  if (!hasInstalledAgent(no)) return ['install', 'guide']
   const actions: NodeAgentAction[] = []
   if (no.agent_upgrade_available && no.agent_target_version) {
     actions.push('upgrade')
   }
-  actions.push('guide', hasInstalledAgent(no) ? 'reinstall' : 'install')
-  if (!no.node.agent_uninstalled) {
-    actions.push('uninstall')
-  }
+  actions.push('reinstall', 'uninstall')
   return actions
 }
 
+function agentActionDisabled(action: NodeAgentAction, no: NodeOverview): boolean {
+  if (no.node.ssh_verified) return false
+  if (action === 'upgrade') return !canTunnelUpgrade(no)
+  return action === 'install' || action === 'reinstall' || action === 'uninstall'
+}
+
 function agentActionHint(action: NodeAgentAction, no: NodeOverview): string {
+  if (agentActionDisabled(action, no)) return '节点未连接，请先编辑节点'
   if (action === 'upgrade') return `升级 Agent · 可更新至 ${no.agent_target_version}`
   if (action === 'guide') return '手工安装指引'
   return operationLabels[action]
 }
 
 function runAgentAction(no: NodeOverview, action: NodeAgentAction) {
+  if (agentActionDisabled(action, no)) return
   if (action === 'guide') {
-    manualGuideNode.value = no
+    void openManualGuide(no)
   } else if (action === 'upgrade') {
     startUpgrade(no)
   } else {
@@ -189,11 +181,27 @@ async function loadNodes() {
   }
 }
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+function openCreateModal() {
+  Object.assign(newNode, emptyNewNode())
+  createJumpOpen.value = false
+  createError.value = ''
+  createNodeOpen.value = true
+}
+
+function closeCreateModal() {
+  if (nodeBusy.value) return
+  createNodeOpen.value = false
+  newNode.password = ''
+  newNode.jump_password = ''
+}
+
 async function handleCreateNode() {
-  if (!newNode.id.trim() || !newNode.ssh_host.trim()) {
-    toast.push('warn', '请填写节点 ID 与 SSH 地址')
-    return
-  }
+  const useJump = createJumpOpen.value && newNode.jump_host.trim() !== ''
+  createError.value = ''
   nodeBusy.value = true
   try {
     const resp = await api.createNode({
@@ -202,36 +210,43 @@ async function handleCreateNode() {
       ssh_host: newNode.ssh_host.trim(),
       ssh_port: Number(newNode.ssh_port) || 22,
       ssh_user: newNode.ssh_user.trim() || 'root',
-      jump_host: newNode.jump_host.trim() || undefined,
-      jump_port: newNode.jump_host.trim() ? Number(newNode.jump_port) || 22 : undefined,
-      jump_user: newNode.jump_host.trim() ? newNode.jump_user.trim() || 'root' : undefined,
+      password: newNode.password || undefined,
+      jump_host: useJump ? newNode.jump_host.trim() : undefined,
+      jump_port: useJump ? Number(newNode.jump_port) || 22 : undefined,
+      jump_user: useJump ? newNode.jump_user.trim() || 'root' : undefined,
+      jump_password: useJump ? newNode.jump_password || undefined : undefined,
       apps_root: newNode.apps_root.trim() || '/data/ai/apps',
       models_root: newNode.models_root.trim() || '/data/ai/models',
       bench_root: newNode.bench_root.trim() || '/data/ai/bench',
     })
-    createdTokenInfo.value = { nodeId: resp.node.id, token: resp.agent_token }
     createNodeOpen.value = false
-    createJumpOpen.value = false
-    newNode.id = ''
-    newNode.display_name = ''
-    newNode.ssh_host = ''
-    newNode.ssh_port = 22
-    newNode.ssh_user = 'root'
-    newNode.jump_host = ''
-    newNode.jump_port = 22
-    newNode.jump_user = 'root'
-    toast.push('success', `节点 ${resp.node.id} 已注册`)
+    Object.assign(newNode, emptyNewNode())
+    toast.push('success', `节点 ${resp.node.id} 已连接并保存`)
     await loadNodes()
     await cluster.refreshNow(false)
   } catch (err) {
-    toast.push('error', '注册节点失败', err instanceof Error ? err.message : String(err))
+    createError.value = errorText(err)
   } finally {
     nodeBusy.value = false
   }
 }
 
+let controlPublicKey = ''
+async function copyControlPublicKey() {
+  try {
+    if (!controlPublicKey) controlPublicKey = (await api.getSSHPublicKey()).public_key
+    const ok = await copyText(controlPublicKey)
+    toast.push(ok ? 'success' : 'error', ok ? '已复制控制面公钥' : '复制失败')
+  } catch (err) {
+    toast.push('error', '获取控制面公钥失败', errorText(err))
+  }
+}
+
 function openEditModal(no: NodeOverview) {
   editNodeTarget.value = no
+  editError.value = ''
+  editForm.password = ''
+  editForm.jump_password = ''
   editForm.display_name = no.node.display_name || no.node.id
   editForm.ssh_host = no.node.ssh_host
   editForm.ssh_port = no.node.ssh_port || 22
@@ -247,10 +262,8 @@ function openEditModal(no: NodeOverview) {
 
 async function handleUpdateNode() {
   if (!editNodeTarget.value) return
-  if (!editForm.ssh_host.trim()) {
-    toast.push('warn', 'SSH 地址不能为空')
-    return
-  }
+  const jumpHost = editForm.jump_host.trim()
+  editError.value = ''
   nodeBusy.value = true
   try {
     await api.updateNode(editNodeTarget.value.node.id, {
@@ -258,23 +271,30 @@ async function handleUpdateNode() {
       ssh_host: editForm.ssh_host.trim(),
       ssh_port: Number(editForm.ssh_port) || 22,
       ssh_user: editForm.ssh_user.trim() || 'root',
-      jump_host: editForm.jump_host.trim(),
+      password: editForm.password || undefined,
+      jump_host: jumpHost,
       jump_port: Number(editForm.jump_port) || 22,
-      jump_user: editForm.jump_host.trim() ? editForm.jump_user.trim() || 'root' : '',
+      jump_user: jumpHost ? editForm.jump_user.trim() || 'root' : '',
+      jump_password: jumpHost ? editForm.jump_password || undefined : undefined,
       apps_root: editForm.apps_root.trim(),
       models_root: editForm.models_root.trim(),
       bench_root: editForm.bench_root.trim(),
       status: editForm.status,
     })
-    toast.push('success', `节点 ${editNodeTarget.value.node.id} 配置已更新`)
+    toast.push('success', `节点 ${editNodeTarget.value.node.id} 已保存`)
     editNodeTarget.value = null
     await loadNodes()
     await cluster.refreshNow(false)
   } catch (err) {
-    toast.push('error', '更新节点失败', err instanceof Error ? err.message : String(err))
+    editError.value = errorText(err)
   } finally {
     nodeBusy.value = false
   }
+}
+
+function closeEditModal() {
+  if (nodeBusy.value) return
+  editNodeTarget.value = null
 }
 
 async function handleToggleMaintenance(no: NodeOverview) {
@@ -304,11 +324,6 @@ async function handleDeleteNode() {
   } finally {
     nodeBusy.value = false
   }
-}
-
-async function copyToken(tok: string) {
-  const ok = await copyText(tok)
-  toast.push(ok ? 'success' : 'error', ok ? '已复制 Agent Token' : '复制失败')
 }
 
 function defaultServerWSURL(): string {
@@ -341,34 +356,13 @@ const bootstrapProgress = computed<{ steps: BootstrapStep[]; message: string }>(
   }
 })
 
-function openBootstrapModal(no: NodeOverview, operation: AgentSSHOperation = 'install') {
+function openBootstrapModal(no: NodeOverview, operation: AgentSSHOperation) {
   bootstrapOperation.value = operation
-  resetAgentConfig.value = false
   stopBootstrapPoll()
   bootstrapTargetNode.value = no
   bootstrapError.value = ''
   bootstrapTask.value = null
-  bootstrapForm.host_fingerprint = ''
-  bootstrapForm.jump_fingerprint = ''
-  bootstrapForm.ssh_host = no.node.ssh_host
-  bootstrapForm.ssh_port = no.node.ssh_port || 22
-  bootstrapForm.ssh_user = no.node.ssh_user || 'root'
-  bootstrapForm.auth_method = 'key'
-  bootstrapForm.password = ''
-  bootstrapForm.use_jump = Boolean(no.node.jump_host)
-  bootstrapForm.jump_host = no.node.jump_host || ''
-  bootstrapForm.jump_port = no.node.jump_port || 22
-  bootstrapForm.jump_user = no.node.jump_user || no.node.ssh_user || 'root'
-  bootstrapForm.jump_auth_method = 'same'
-  bootstrapForm.jump_password = ''
-  bootstrapForm.server_ws_url = defaultServerWSURL()
-  const knownToken = createdTokenInfo.value?.nodeId === no.node.id ? createdTokenInfo.value.token : ''
-  bootstrapForm.agent_token = knownToken
-  bootstrapForm.rotate_token = false
-  bootstrapForm.apps_root = no.node.apps_root || '/data/ai/apps'
-  bootstrapForm.models_root = no.node.models_root || '/data/ai/models'
-  bootstrapForm.bench_root = no.node.bench_root || '/data/ai/bench'
-  bootstrapForm.use_sudo = bootstrapForm.ssh_user !== 'root'
+  bootstrapServerWSURL.value = defaultServerWSURL()
   bootstrapOpen.value = true
 }
 
@@ -376,9 +370,6 @@ function closeBootstrapModal() {
   if (bootstrapBusy.value) return
   stopBootstrapPoll()
   bootstrapOpen.value = false
-  bootstrapForm.password = ''
-  bootstrapForm.jump_password = ''
-  bootstrapForm.agent_token = ''
 }
 
 async function handleBootstrapSubmit() {
@@ -387,35 +378,12 @@ async function handleBootstrapSubmit() {
   bootstrapBusy.value = true
   stopBootstrapPoll()
   try {
-    const useJump = bootstrapForm.use_jump
-    const configure = configureAgent.value
+    const uninstall = bootstrapOperation.value === 'uninstall'
     const resp = await api.bootstrapNode(bootstrapTargetNode.value.node.id, {
       operation: bootstrapOperation.value,
-      reset_config: resetAgentConfig.value,
-      host_fingerprint: bootstrapForm.host_fingerprint.trim(),
-      jump_fingerprint: useJump ? bootstrapForm.jump_fingerprint.trim() : undefined,
-      ssh_host: bootstrapForm.ssh_host.trim(),
-      ssh_port: Number(bootstrapForm.ssh_port) || 22,
-      ssh_user: bootstrapForm.ssh_user.trim() || 'root',
-      auth_method: bootstrapForm.auth_method,
-      password: bootstrapForm.auth_method === 'password' ? bootstrapForm.password : undefined,
-      jump_host: useJump ? bootstrapForm.jump_host.trim() : undefined,
-      jump_port: useJump ? Number(bootstrapForm.jump_port) || 22 : undefined,
-      jump_user: useJump ? bootstrapForm.jump_user.trim() || bootstrapForm.ssh_user.trim() || 'root' : undefined,
-      disable_jump: Boolean(bootstrapTargetNode.value.node.jump_host) && !useJump,
-      jump_auth_method: useJump ? bootstrapForm.jump_auth_method : undefined,
-      jump_password: useJump && bootstrapForm.jump_auth_method === 'password' ? bootstrapForm.jump_password : undefined,
-      server_ws_url: configure ? bootstrapForm.server_ws_url.trim() : undefined,
-      agent_token: configure && !bootstrapForm.rotate_token ? bootstrapForm.agent_token.trim() : undefined,
-      rotate_token: configure && bootstrapForm.rotate_token,
-      apps_root: configure ? bootstrapForm.apps_root.trim() : undefined,
-      models_root: configure ? bootstrapForm.models_root.trim() : undefined,
-      bench_root: configure ? bootstrapForm.bench_root.trim() : undefined,
-      use_sudo: bootstrapForm.use_sudo,
+      server_ws_url: uninstall ? undefined : bootstrapServerWSURL.value.trim(),
     })
     bootstrapTask.value = resp.task
-    bootstrapForm.password = ''
-    bootstrapForm.jump_password = ''
 
     const poll = async () => {
       try {
@@ -432,18 +400,26 @@ async function handleBootstrapSubmit() {
           await cluster.refreshNow(false)
         } else {
           bootstrapError.value = latest.error_msg || `${bootstrapLabel.value}失败`
-          toast.push('error', `节点 ${latest.node_id} ${bootstrapLabel.value}失败`, latest.error_msg)
         }
       } catch (err) {
         bootstrapBusy.value = false
-        bootstrapError.value = err instanceof Error ? err.message : String(err)
+        bootstrapError.value = errorText(err)
       }
     }
     bootstrapPollTimer = window.setTimeout(poll, 800)
   } catch (err) {
     bootstrapBusy.value = false
-    bootstrapError.value = err instanceof Error ? err.message : String(err)
+    bootstrapError.value = errorText(err)
   }
+}
+
+const bootstrapDone = computed(() => bootstrapTask.value?.status === 'succeeded')
+
+function nodeTarget(no: NodeOverview): string {
+  const n = no.node
+  const target = `${n.ssh_user || 'root'}@${n.ssh_host}:${n.ssh_port || 22}`
+  if (!n.jump_host) return target
+  return `${target}（经 ${n.jump_user || n.ssh_user || 'root'}@${n.jump_host}:${n.jump_port || 22}）`
 }
 
 function stopUpgradePoll() {
@@ -523,11 +499,18 @@ async function handleUpgradeSubmit() {
   }
 }
 
+async function openManualGuide(no: NodeOverview) {
+  manualGuideToken.value = ''
+  manualGuideNode.value = no
+  try {
+    manualGuideToken.value = (await api.issueAgentToken(no.node.id)).agent_token
+  } catch (err) {
+    toast.push('error', '生成 Agent Token 失败', errorText(err))
+  }
+}
+
 function manualInstallCommand(no: NodeOverview): string {
-  const tok =
-    createdTokenInfo.value?.nodeId === no.node.id
-      ? createdTokenInfo.value.token
-      : '<YOUR_AGENT_TOKEN>'
+  const tok = manualGuideToken.value || '<YOUR_AGENT_TOKEN>'
   const binName =
     manualGuideArch.value === 'arm64' ? 'alcorops-agent-linux-arm64' : 'alcorops-agent-linux-amd64'
   const target = `${no.node.ssh_user || 'root'}@${no.node.ssh_host}`
@@ -604,54 +587,11 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3.5 text-xs font-semibold text-white hover:bg-[#1d72d3]"
-        @click="createNodeOpen = true"
+        @click="openCreateModal"
       >
         <Plus :size="14" />
         <span>注册新节点</span>
       </button>
-    </div>
-
-    <div
-      v-if="createdTokenInfo"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4"
-    >
-      <div class="min-w-0 space-y-1">
-        <p class="text-xs font-semibold text-emerald-300">
-          节点 {{ createdTokenInfo.nodeId }} 的一次性 Agent Token（请立即保存，关闭后不再完整展示）
-        </p>
-        <code class="mono block break-all text-xs text-[var(--fg)]">{{ createdTokenInfo.token }}</code>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-500/40 bg-black/30 px-3 text-xs font-medium text-emerald-200 hover:bg-black/50"
-          @click="copyToken(createdTokenInfo.token)"
-        >
-          <Copy :size="13" />
-          <span>复制 Token</span>
-        </button>
-        <button
-          type="button"
-          class="inline-flex h-8 items-center gap-1 rounded-lg border border-[#1565BF]/60 bg-[#1565BF]/25 px-3 text-xs font-medium text-white hover:bg-[#1565BF]/40"
-          v-if="nodesList.some((item) => item.node.id === createdTokenInfo?.nodeId && !hasInstalledAgent(item))"
-          @click="
-            (() => {
-              const hit = nodesList.find((item) => item.node.id === createdTokenInfo?.nodeId)
-              if (hit) openBootstrapModal(hit)
-            })()
-          "
-        >
-          <UploadCloud :size="13" />
-          <span>安装 Agent</span>
-        </button>
-        <button
-          type="button"
-          class="grid h-8 w-8 place-items-center rounded-lg text-emerald-300 hover:bg-black/30"
-          @click="createdTokenInfo = null"
-        >
-          <X :size="14" />
-        </button>
-      </div>
     </div>
 
     <div class="flex items-center justify-between">
@@ -725,7 +665,7 @@ onBeforeUnmount(() => {
               class="grid h-7 w-7 place-items-center rounded-md border border-red-500/35 text-red-400 hover:bg-red-500/12 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="删除节点"
               :disabled="no.online || !no.node.agent_uninstalled"
-              :title="no.node.agent_uninstalled ? '删除节点' : '确认卸载 Agent 后可删除'"
+              :title="no.node.agent_uninstalled && !no.online ? '删除节点' : '请先卸载 Agent'"
               @click="deleteNodeTarget = no"
             >
               <Trash2 :size="13" />
@@ -749,8 +689,10 @@ onBeforeUnmount(() => {
               :key="action"
               type="button"
               :aria-label="agentActionHint(action, no)"
+              :aria-disabled="agentActionDisabled(action, no)"
               class="group relative inline-grid size-8 place-items-center rounded-lg border transition-colors"
               :class="{
+                'cursor-not-allowed opacity-40': agentActionDisabled(action, no),
                 'border-[#1565BF]/55 bg-[#1565BF]/18 text-[var(--accent-ink)] hover:bg-[#1565BF]/30': action === 'upgrade' || action === 'install',
                 'border-[var(--border)] text-[var(--fg-2)] hover:bg-[var(--surface-2)]': action === 'guide' || action === 'reinstall',
                 'border-[var(--border)] text-[var(--fg-2)] hover:border-red-500/35 hover:bg-red-500/10 hover:text-red-300': action === 'uninstall',
@@ -773,7 +715,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="mono ml-auto min-w-0 text-right text-[11.5px] text-[var(--fg-2)]">
             <div class="break-all">
-              Agent {{ no.node.agent_uninstalled ? '已卸载' : no.node.agent_version || '待接入' }}
+              Agent {{ agentStatusLabel(no) }}
             </div>
             <div v-if="!no.online && hasInstalledAgent(no) && no.node.last_seen_at" class="text-[10px] text-[var(--muted)]">
               上次上报 {{ new Date(no.node.last_seen_at).toLocaleString() }}
@@ -789,45 +731,42 @@ onBeforeUnmount(() => {
         <div
           v-if="createNodeOpen"
           class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
-          @click.self="createNodeOpen = false"
+          @click.self="closeCreateModal"
         >
           <form
-            class="modal-panel w-full max-w-[460px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5"
+            class="modal-panel w-full max-w-[480px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5"
             @submit.prevent="handleCreateNode"
           >
             <div class="flex items-center justify-between">
               <h3 class="text-base font-semibold">注册新算力节点</h3>
-              <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="createNodeOpen = false">
+              <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="closeCreateModal">
                 <X :size="16" />
               </button>
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div class="space-y-1">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">节点 ID（唯一标识）</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">节点 ID</label>
                 <input v-model="newNode.id" type="text" required placeholder="gpu-node-01" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="space-y-1">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">显示名称（可选）</label>
-                <input v-model="newNode.display_name" type="text" placeholder="训练推理节点 01" class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <label class="block text-xs font-medium text-[var(--fg-2)]">显示名称</label>
+                <input v-model="newNode.display_name" type="text" placeholder="可选" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="space-y-1 sm:col-span-2">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 地址 / Host</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 地址</label>
                 <input v-model="newNode.ssh_host" type="text" required placeholder="10.0.0.10" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
-                <p class="text-[11px] text-[var(--muted)]">
-                  填写控制面可直连的地址。使用跳板机时，填跳板机能访问的目标地址。本机别名仅供 <span class="mono">~/.ssh/config</span> 使用。
-                </p>
-                <p v-if="looksLikeSSHAlias(newNode.ssh_host)" class="flex items-center gap-1 text-[11px] text-amber-300">
-                  <AlertTriangle :size="12" class="shrink-0" />
-                  <span>「{{ newNode.ssh_host.trim() }}」看起来像本机 SSH 别名；若控制面或跳板机无法解析，请填内网 IP 并配置下方跳板机。</span>
-                </p>
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 用户</label>
-                <input v-model="newNode.ssh_user" type="text" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.ssh_user" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 端口</label>
-                <input v-model.number="newNode.ssh_port" type="number" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model.number="newNode.ssh_port" type="number" min="1" max="65535" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+              </div>
+              <div class="space-y-1 sm:col-span-2">
+                <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 密码</label>
+                <input v-model="newNode.password" type="password" autocomplete="new-password" placeholder="可选，免密登录留空" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="sm:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5">
                 <button
@@ -835,34 +774,51 @@ onBeforeUnmount(() => {
                   class="flex w-full items-center justify-between text-left text-xs font-medium text-[var(--fg-2)]"
                   @click="createJumpOpen = !createJumpOpen"
                 >
-                  <span>通过跳板机连接（ProxyJump，可选）</span>
-                  <span class="mono text-[11px] text-[var(--muted)]">{{ createJumpOpen ? '收起' : '展开配置' }}</span>
+                  <span>跳板机（可选）</span>
+                  <span class="mono text-[11px] text-[var(--muted)]">{{ createJumpOpen ? '收起' : '展开' }}</span>
                 </button>
                 <div v-if="createJumpOpen" class="grid grid-cols-1 gap-2.5 sm:grid-cols-3 pt-1">
                   <div class="space-y-1">
-                    <label class="block text-[11px] text-[var(--muted)]">跳板机地址</label>
-                    <input v-model="newNode.jump_host" type="text" placeholder="bastion.example.test" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <label class="block text-[11px] text-[var(--muted)]">地址</label>
+                    <input v-model="newNode.jump_host" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
-                    <label class="block text-[11px] text-[var(--muted)]">跳板机端口</label>
+                    <label class="block text-[11px] text-[var(--muted)]">端口</label>
                     <input v-model.number="newNode.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
-                    <label class="block text-[11px] text-[var(--muted)]">跳板机用户</label>
-                    <input v-model="newNode.jump_user" type="text" placeholder="root" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <label class="block text-[11px] text-[var(--muted)]">用户</label>
+                    <input v-model="newNode.jump_user" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                  </div>
+                  <div class="space-y-1 sm:col-span-3">
+                    <label class="block text-[11px] text-[var(--muted)]">密码</label>
+                    <input v-model="newNode.jump_password" type="password" autocomplete="new-password" placeholder="可选" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
                   </div>
                 </div>
               </div>
               <div class="space-y-1 sm:col-span-2">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">服务目录（apps_root）</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">服务目录</label>
                 <input v-model="newNode.apps_root" type="text" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
             </div>
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs" @click="createNodeOpen = false">取消</button>
-              <button type="submit" class="h-9 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white" :disabled="nodeBusy">
-                {{ nodeBusy ? '注册中…' : '注册并生成 Token' }}
+            <div v-if="createError" class="rounded-lg border border-red-500/45 bg-red-500/12 px-3 py-2 text-xs text-red-200 break-words">
+              {{ createError }}
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg-2)]"
+                @click="copyControlPublicKey"
+              >
+                <KeyRound :size="13" />
+                <span>复制控制面公钥</span>
               </button>
+              <div class="flex gap-2">
+                <button type="button" class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs" :disabled="nodeBusy" @click="closeCreateModal">取消</button>
+                <button type="submit" class="h-9 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white disabled:opacity-50" :disabled="nodeBusy">
+                  {{ nodeBusy ? '连接中…' : '连接并保存' }}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -875,7 +831,7 @@ onBeforeUnmount(() => {
         <div
           v-if="editNodeTarget"
           class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
-          @click.self="editNodeTarget = null"
+          @click.self="closeEditModal"
         >
           <form
             class="modal-panel w-full max-w-[480px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5"
@@ -883,7 +839,7 @@ onBeforeUnmount(() => {
           >
             <div class="flex items-center justify-between">
               <h3 class="text-base font-semibold">编辑节点 · <span class="mono">{{ editNodeTarget.node.id }}</span></h3>
-              <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="editNodeTarget = null">
+              <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="closeEditModal">
                 <X :size="16" />
               </button>
             </div>
@@ -893,12 +849,8 @@ onBeforeUnmount(() => {
                 <input v-model="editForm.display_name" type="text" required class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="space-y-1 sm:col-span-2">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 地址 / Host</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 地址</label>
                 <input v-model="editForm.ssh_host" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
-                <p v-if="looksLikeSSHAlias(editForm.ssh_host)" class="flex items-center gap-1 text-[11px] text-amber-300">
-                  <AlertTriangle :size="12" class="shrink-0" />
-                  <span>若「{{ editForm.ssh_host.trim() }}」是本机 <span class="mono">~/.ssh/config</span> 别名，请改为控制面或跳板机可解析的 IP。</span>
-                </p>
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 用户</label>
@@ -908,40 +860,51 @@ onBeforeUnmount(() => {
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 端口</label>
                 <input v-model.number="editForm.ssh_port" type="number" min="1" max="65535" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
+              <div class="space-y-1 sm:col-span-2">
+                <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 密码</label>
+                <input v-model="editForm.password" type="password" autocomplete="new-password" :placeholder="editNodeTarget.node.has_password ? '已保存，留空不修改' : '可选，免密登录留空'" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+              </div>
               <div class="sm:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
-                <div class="text-xs font-medium text-[var(--fg-2)]">跳板机 ProxyJump（可选，留空表示直连）</div>
+                <div class="text-xs font-medium text-[var(--fg-2)]">跳板机（可选）</div>
                 <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div class="space-y-1">
-                    <label class="block text-[11px] text-[var(--muted)]">跳板机地址</label>
-                    <input v-model="editForm.jump_host" type="text" placeholder="bastion.example.test" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <label class="block text-[11px] text-[var(--muted)]">地址</label>
+                    <input v-model="editForm.jump_host" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
-                    <label class="block text-[11px] text-[var(--muted)]">跳板机端口</label>
+                    <label class="block text-[11px] text-[var(--muted)]">端口</label>
                     <input v-model.number="editForm.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
-                    <label class="block text-[11px] text-[var(--muted)]">跳板机用户</label>
-                    <input v-model="editForm.jump_user" type="text" placeholder="root" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <label class="block text-[11px] text-[var(--muted)]">用户</label>
+                    <input v-model="editForm.jump_user" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                  </div>
+                  <div v-if="editForm.jump_host.trim()" class="space-y-1 sm:col-span-3">
+                    <label class="block text-[11px] text-[var(--muted)]">密码</label>
+                    <input v-model="editForm.jump_password" type="password" autocomplete="new-password" :placeholder="editNodeTarget.node.jump_has_password ? '已保存，留空不修改' : '可选'" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
                   </div>
                 </div>
               </div>
               <div class="space-y-1 sm:col-span-2">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">服务目录 (apps_root)</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">服务目录</label>
                 <input v-model="editForm.apps_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="space-y-1">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">模型目录 (models_root)</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">模型目录</label>
                 <input v-model="editForm.models_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
               <div class="space-y-1">
-                <label class="block text-xs font-medium text-[var(--fg-2)]">压测目录 (bench_root)</label>
+                <label class="block text-xs font-medium text-[var(--fg-2)]">压测目录</label>
                 <input v-model="editForm.bench_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
               </div>
             </div>
+            <div v-if="editError" class="rounded-lg border border-red-500/45 bg-red-500/12 px-3 py-2 text-xs text-red-200 break-words">
+              {{ editError }}
+            </div>
             <div class="flex justify-end gap-2 pt-2">
-              <button type="button" class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs" @click="editNodeTarget = null">取消</button>
-              <button type="submit" class="h-9 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white" :disabled="nodeBusy">
-                {{ nodeBusy ? '保存中…' : '保存修改' }}
+              <button type="button" class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs" :disabled="nodeBusy" @click="closeEditModal">取消</button>
+              <button type="submit" class="h-9 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white disabled:opacity-50" :disabled="nodeBusy">
+                {{ nodeBusy ? '保存中…' : '保存' }}
               </button>
             </div>
           </form>
@@ -960,7 +923,7 @@ onBeforeUnmount(() => {
       @confirm="handleDeleteNode"
     />
 
-    <!-- SSH+SFTP Bootstrap Modal -->
+    <!-- Agent Install / Uninstall Modal -->
     <Teleport to="body">
       <Transition name="modal-fade">
         <div
@@ -970,22 +933,20 @@ onBeforeUnmount(() => {
           aria-modal="true"
           @click.self="closeBootstrapModal"
         >
-          <div class="modal-panel flex max-h-[92vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
-            <div class="flex items-start justify-between gap-4 border-b border-[var(--border-soft)] px-5 py-4">
-              <div>
+          <form
+            class="modal-panel w-full max-w-[520px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 text-xs shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+            @submit.prevent="handleBootstrapSubmit"
+          >
+            <div class="flex items-start justify-between gap-4">
+              <div class="min-w-0">
                 <h3 class="text-base font-semibold text-[var(--fg)]">
                   {{ bootstrapLabel }} · <span class="mono">{{ bootstrapTargetNode.node.id }}</span>
                 </h3>
-                <p v-if="bootstrapOperation === 'uninstall'" class="mt-0.5 text-xs text-[var(--muted)]">
-                  停止并移除 Agent 服务、程序和配置。推理容器与业务目录会保留。
-                </p>
-                <p v-else-if="bootstrapOperation !== 'install' && !resetAgentConfig" class="mt-0.5 text-xs text-[var(--muted)]">
-                  通过 SSH 更换 Agent 程序，保留原有配置和 Token。
-                </p>
+                <p class="mono mt-0.5 truncate text-[11.5px] text-[var(--muted)]">{{ nodeTarget(bootstrapTargetNode) }}</p>
               </div>
               <button
                 type="button"
-                class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-2)]"
+                class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-2)]"
                 :disabled="bootstrapBusy"
                 @click="closeBootstrapModal"
               >
@@ -993,238 +954,59 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <form class="flex-1 space-y-4 overflow-y-auto p-5 text-xs" @submit.prevent="handleBootstrapSubmit">
-              <div v-if="bootstrapOperation !== 'uninstall'" class="text-[var(--muted)]">
-                <span v-if="bootstrapTargetNode.node.agent_version && bootstrapOperation !== 'install'">
-                  当前版本 {{ bootstrapTargetNode.node.agent_version }} ·
-                </span>
-                目标版本 {{ bootstrapTargetNode.agent_target_version || '连接后按架构确定' }}
-              </div>
+            <p v-if="bootstrapOperation === 'uninstall'" class="text-[var(--fg-2)]">
+              将停止并移除 Agent，推理容器与数据目录保留。
+            </p>
+            <div v-else class="space-y-1">
+              <label class="block text-xs font-medium text-[var(--fg-2)]">控制面地址</label>
+              <input v-model="bootstrapServerWSURL" type="text" required :disabled="bootstrapBusy || bootstrapDone" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+            </div>
 
+            <div v-if="bootstrapProgress.steps.length > 0" class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3">
               <div
-                v-if="bootstrapError"
-                class="rounded-xl border border-red-500/45 bg-red-500/12 px-3.5 py-2.5 text-red-200 break-words"
+                v-for="st in bootstrapProgress.steps"
+                :key="st.name"
+                class="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2"
               >
-                {{ bootstrapError }}
+                <div class="flex items-center gap-2">
+                  <CheckCircle2 v-if="st.status === 'done'" :size="14" class="text-emerald-400" />
+                  <Loader2 v-else-if="st.status === 'running'" :size="14" class="animate-spin text-amber-300" />
+                  <XCircle v-else-if="st.status === 'failed'" :size="14" class="text-red-400" />
+                  <span v-else class="h-2.5 w-2.5 rounded-full border border-[var(--muted)]" />
+                  <span class="font-medium text-[var(--fg-2)]">{{ st.label }}</span>
+                </div>
+                <span class="mono max-w-[240px] truncate text-[11px] text-[var(--muted)]" :title="st.detail">
+                  {{ st.detail || st.status }}
+                </span>
               </div>
+            </div>
 
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div class="space-y-1 sm:col-span-1">
-                  <label class="block font-medium text-[var(--fg-2)]">SSH 地址</label>
-                  <input v-model="bootstrapForm.ssh_host" type="text" required :readonly="bootstrapOperation === 'uninstall'" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                </div>
-                <div class="space-y-1">
-                  <label class="block font-medium text-[var(--fg-2)]">SSH 端口</label>
-                  <input v-model.number="bootstrapForm.ssh_port" type="number" min="1" max="65535" required :readonly="bootstrapOperation === 'uninstall'" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                </div>
-                <div class="space-y-1">
-                  <label class="block font-medium text-[var(--fg-2)]">SSH 用户</label>
-                  <input v-model="bootstrapForm.ssh_user" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                </div>
-              </div>
-              <label class="block space-y-1">
-                <span class="block font-medium text-[var(--fg-2)]">目标节点 SSH 主机指纹</span>
-                <input v-model="bootstrapForm.host_fingerprint" type="text" required placeholder="SHA256:…" aria-describedby="ssh-fingerprint-help" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                <span id="ssh-fingerprint-help" class="block text-[var(--muted)]">控制面用它核对目标服务器的身份。可在可信 SSH 会话中执行 <code class="mono break-all">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>，填入输出的 <code class="mono">SHA256:…</code>。</span>
-              </label>
-              <p v-if="looksLikeSSHAlias(bootstrapForm.ssh_host)" class="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                <AlertTriangle :size="14" class="shrink-0 text-amber-300" />
-                <span>目标地址「{{ bootstrapForm.ssh_host.trim() }}」可能是本机 <span class="mono">~/.ssh/config</span> 别名，控制面容器无法读取该文件。请填内网 IP 并启用下方跳板机。</span>
-              </p>
+            <div v-if="bootstrapError" class="rounded-lg border border-red-500/45 bg-red-500/12 px-3 py-2 text-red-200 break-words">
+              {{ bootstrapError }}
+            </div>
 
-              <div class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
-                <label class="flex items-center gap-2 cursor-pointer select-none font-semibold text-[var(--fg-2)]">
-                  <input v-model="bootstrapForm.use_jump" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
-                  <span>通过跳板机连接（SSH ProxyJump）</span>
-                </label>
-
-                <template v-if="bootstrapForm.use_jump">
-                  <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <div class="space-y-1">
-                      <label class="block text-[var(--muted)]">跳板机地址</label>
-                      <input v-model="bootstrapForm.jump_host" type="text" required placeholder="bastion.example.test" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5" />
-                    </div>
-                    <div class="space-y-1">
-                      <label class="block text-[var(--muted)]">跳板机端口</label>
-                      <input v-model.number="bootstrapForm.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5" />
-                    </div>
-                    <div class="space-y-1">
-                      <label class="block text-[var(--muted)]">跳板机用户</label>
-                      <input v-model="bootstrapForm.jump_user" type="text" placeholder="root" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5" />
-                    </div>
-                  </div>
-
-                  <label class="block space-y-1">
-                    <span class="block text-[var(--muted)]">跳板机 SSH 主机指纹</span>
-                    <input v-model="bootstrapForm.jump_fingerprint" type="text" required placeholder="SHA256:…" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5" />
-                  </label>
-
-                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span class="text-[var(--muted)]">跳板机认证方式</span>
-                    <div class="flex gap-1.5">
-                      <button
-                        type="button"
-                        class="h-7 rounded-md border px-2.5 text-[11px]"
-                        :class="bootstrapForm.jump_auth_method === 'same' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
-                        @click="bootstrapForm.jump_auth_method = 'same'"
-                      >
-                        复用目标节点凭证
-                      </button>
-                      <button
-                        type="button"
-                        class="h-7 rounded-md border px-2.5 text-[11px]"
-                        :class="bootstrapForm.jump_auth_method === 'key' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
-                        @click="bootstrapForm.jump_auth_method = 'key'"
-                      >
-                        跳板机专用密钥
-                      </button>
-                      <button
-                        type="button"
-                        class="h-7 rounded-md border px-2.5 text-[11px]"
-                        :class="bootstrapForm.jump_auth_method === 'password' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
-                        @click="bootstrapForm.jump_auth_method = 'password'"
-                      >
-                        独立密码
-                      </button>
-                    </div>
-                  </div>
-
-                  <p v-if="bootstrapForm.jump_auth_method === 'key'" class="text-[var(--muted)]">
-                    使用控制面预配的跳板机专用密钥，公钥须已授权给跳板机用户。
-                  </p>
-                  <template v-else-if="bootstrapForm.jump_auth_method === 'password'">
-                    <div class="space-y-1">
-                      <label class="block text-[var(--muted)]">跳板机 SSH 密码</label>
-                      <input v-model="bootstrapForm.jump_password" type="password" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5" />
-                    </div>
-                  </template>
-                </template>
-              </div>
-
-              <div class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
-                <div class="flex items-center justify-between">
-                  <span class="font-semibold text-[var(--fg-2)]">SSH 认证方式</span>
-                  <div class="flex gap-1.5">
-                    <button
-                      type="button"
-                      class="h-7 rounded-md border px-2.5 text-[11.5px]"
-                      :class="bootstrapForm.auth_method === 'key' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
-                      @click="bootstrapForm.auth_method = 'key'"
-                    >
-                      控制面密钥
-                    </button>
-                    <button
-                      type="button"
-                      class="h-7 rounded-md border px-2.5 text-[11.5px]"
-                      :class="bootstrapForm.auth_method === 'password' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
-                      @click="bootstrapForm.auth_method = 'password'"
-                    >
-                      临时密码
-                    </button>
-                  </div>
-                </div>
-
-                <p v-if="bootstrapForm.auth_method === 'key'" class="text-[var(--muted)]">
-                  控制面使用预配的密钥登录，公钥须已授权给上方 SSH 用户。
-                </p>
-                <template v-else>
-                  <div class="space-y-1">
-                    <label for="target-login-password" class="block text-[var(--muted)]">所填 SSH 用户的登录密码</label>
-                    <input id="target-login-password" v-model="bootstrapForm.password" type="password" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                  </div>
-                </template>
-              </div>
-
-              <label v-if="bootstrapOperation === 'reinstall'" class="flex items-center gap-2 text-[var(--fg-2)]">
-                <input v-model="resetAgentConfig" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
-                <span>重新配置 Agent 回连地址和 Token</span>
-              </label>
-              <template v-if="configureAgent">
-                <div class="space-y-1">
-                  <label class="block font-medium text-[var(--fg-2)]">控制面 WebSocket 出站地址（ALCOROPS_SERVER_URL）</label>
-                  <input v-model="bootstrapForm.server_ws_url" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                </div>
-
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div class="space-y-1">
-                    <label class="block text-[var(--muted)]">服务目录（APPS_ROOT）</label>
-                    <input v-model="bootstrapForm.apps_root" type="text" required class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-[11.5px]" />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="block text-[var(--muted)]">模型目录（MODELS_ROOT）</label>
-                    <input v-model="bootstrapForm.models_root" type="text" required class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-[11.5px]" />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="block text-[var(--muted)]">压测目录（BENCH_ROOT）</label>
-                    <input v-model="bootstrapForm.bench_root" type="text" required class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-[11.5px]" />
-                  </div>
-                </div>
-
-                <div class="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
-                  <label class="flex items-center gap-2 cursor-pointer select-none text-[var(--fg-2)]">
-                    <input v-model="bootstrapForm.rotate_token" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
-                    <span>签发新 Agent Token</span>
-                  </label>
-                  <div v-if="!bootstrapForm.rotate_token" class="space-y-1">
-                    <label class="block text-[var(--muted)]">已有 Agent Token</label>
-                    <input v-model="bootstrapForm.agent_token" type="password" required placeholder="粘贴注册时生成的 Agent Token" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
-                  </div>
-                </div>
-              </template>
-              <div class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
-                <label class="flex items-center gap-2 cursor-pointer select-none text-[var(--muted)]">
-                  <input v-model="bootstrapForm.use_sudo" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
-                  <span>非 root 用户通过免密 <span class="mono">sudo -n</span> 执行操作</span>
-                </label>
-              </div>
-
-              <div v-if="bootstrapProgress.steps.length > 0" class="space-y-2 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3.5">
-                <div class="flex items-center justify-between">
-                  <span class="font-semibold text-[var(--fg)]">操作进度</span>
-                  <span class="mono text-[11px] text-[var(--muted)]">{{ bootstrapTask?.status }}</span>
-                </div>
-                <div class="space-y-1.5">
-                  <div
-                    v-for="st in bootstrapProgress.steps"
-                    :key="st.name"
-                    class="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2"
-                  >
-                    <div class="flex items-center gap-2">
-                      <CheckCircle2 v-if="st.status === 'done'" :size="14" class="text-emerald-400" />
-                      <Loader2 v-else-if="st.status === 'running'" :size="14" class="animate-spin text-amber-300" />
-                      <XCircle v-else-if="st.status === 'failed'" :size="14" class="text-red-400" />
-                      <span v-else class="h-2.5 w-2.5 rounded-full border border-[var(--muted)]" />
-                      <span class="font-medium text-[var(--fg-2)]">{{ st.label }}</span>
-                    </div>
-                    <span class="mono max-w-[240px] truncate text-[11px] text-[var(--muted)]" :title="st.detail">
-                      {{ st.detail || st.status }}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="flex items-center justify-end gap-2 border-t border-[var(--border-soft)] pt-3">
-                <button
-                  type="button"
-                  class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
-                  :disabled="bootstrapBusy"
-                  @click="closeBootstrapModal"
-                >
-                  关闭
-                </button>
-                <button
-                  type="submit"
-                  class="inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-50"
-                  :class="bootstrapOperation === 'uninstall' ? 'bg-red-700 hover:bg-red-600' : 'bg-[var(--accent-fill)] hover:bg-[#1d72d3]'"
-                  :disabled="bootstrapBusy"
-                >
-                  <Trash2 v-if="bootstrapOperation === 'uninstall'" :size="14" />
-                  <UploadCloud v-else :size="14" />
-                  <span>{{ bootstrapBusy ? '执行中…' : bootstrapLabel }}</span>
-                </button>
-              </div>
-            </form>
-          </div>
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+                :disabled="bootstrapBusy"
+                @click="closeBootstrapModal"
+              >
+                {{ bootstrapDone ? '完成' : '取消' }}
+              </button>
+              <button
+                v-if="!bootstrapDone"
+                type="submit"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-50"
+                :class="bootstrapOperation === 'uninstall' ? 'bg-red-700 hover:bg-red-600' : 'bg-[var(--accent-fill)] hover:bg-[#1d72d3]'"
+                :disabled="bootstrapBusy"
+              >
+                <Trash2 v-if="bootstrapOperation === 'uninstall'" :size="14" />
+                <UploadCloud v-else :size="14" />
+                <span>{{ bootstrapBusy ? '执行中…' : bootstrapError ? '重试' : bootstrapLabel }}</span>
+              </button>
+            </div>
+          </form>
         </div>
       </Transition>
     </Teleport>
@@ -1243,11 +1025,8 @@ onBeforeUnmount(() => {
             <div class="flex items-start justify-between gap-4">
               <div>
                 <h3 class="text-base font-semibold text-[var(--fg)]">
-                  手工离线安装指引 · <span class="mono">{{ manualGuideNode.node.id }}</span>
+                  手工安装 · <span class="mono">{{ manualGuideNode.node.id }}</span>
                 </h3>
-                <p class="mt-0.5 text-xs text-[var(--muted)]">
-                  当目标节点无法从控制面直连 SSH 时，可在运维机直接拷贝静态二进制并执行 <span class="mono">install-agent.sh</span>。
-                </p>
               </div>
               <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="manualGuideNode = null">
                 <X :size="16" />

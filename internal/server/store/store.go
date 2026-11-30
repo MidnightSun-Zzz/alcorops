@@ -48,6 +48,13 @@ type Node struct {
 	GPUVRAMMiB       int        `json:"gpu_vram_mib"`
 	AgentVersion     string     `json:"agent_version"`
 	AgentUninstalled bool       `json:"agent_uninstalled"`
+	HostKey          string     `json:"-"`
+	JumpHostKey      string     `json:"-"`
+	SSHPasswordEnc   string     `json:"-"`
+	JumpPasswordEnc  string     `json:"-"`
+	SSHVerified      bool       `json:"ssh_verified"`
+	HasPassword      bool       `json:"has_password"`
+	JumpHasPassword  bool       `json:"jump_has_password"`
 	AppsRoot         string     `json:"apps_root"`
 	BenchRoot        string     `json:"bench_root"`
 	ModelsRoot       string     `json:"models_root"`
@@ -266,12 +273,22 @@ func ensureNodeColumns(db *sql.DB) error {
 		{"jump_port", "INTEGER NOT NULL DEFAULT 22"},
 		{"jump_user", "TEXT NOT NULL DEFAULT ''"},
 		{"agent_uninstalled", "INTEGER NOT NULL DEFAULT 0"},
+		{"host_key", "TEXT NOT NULL DEFAULT ''"},
+		{"jump_host_key", "TEXT NOT NULL DEFAULT ''"},
+		{"ssh_password_enc", "TEXT NOT NULL DEFAULT ''"},
+		{"jump_password_enc", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, m := range migrations {
 		if existing[m.column] {
 			continue
 		}
 		if _, err := db.Exec(fmt.Sprintf("ALTER TABLE nodes ADD COLUMN %s %s", m.column, m.ddlType)); err != nil {
+			return err
+		}
+	}
+	if !existing["host_key"] {
+		// Nodes that never connected cannot have a running Agent, so they become deletable.
+		if _, err := db.Exec(`UPDATE nodes SET agent_uninstalled = 1 WHERE last_seen_at IS NULL`); err != nil {
 			return err
 		}
 	}
@@ -493,9 +510,10 @@ func (s *Store) CreateNode(n Node) (*Node, string, error) {
 	}
 	now := time.Now().UTC()
 	_, err = s.db.Exec(
-		`INSERT INTO nodes (id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, apps_root, bench_root, models_root, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'offline', 'unknown', ?, ?, ?, ?, ?)`,
-		n.ID, n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.JumpHost, n.JumpPort, n.JumpUser, HashToken(rawToken), n.AppsRoot, n.BenchRoot, n.ModelsRoot, now, now,
+		`INSERT INTO nodes (id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, agent_uninstalled, host_key, jump_host_key, ssh_password_enc, jump_password_enc, apps_root, bench_root, models_root, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'offline', 'unknown', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.JumpHost, n.JumpPort, n.JumpUser, HashToken(rawToken),
+		n.HostKey, n.JumpHostKey, n.SSHPasswordEnc, n.JumpPasswordEnc, n.AppsRoot, n.BenchRoot, n.ModelsRoot, now, now,
 	)
 	if err != nil {
 		return nil, "", err
@@ -505,12 +523,12 @@ func (s *Store) CreateNode(n Node) (*Node, string, error) {
 }
 
 func (s *Store) GetNode(id string) (*Node, error) {
-	row := s.db.QueryRow(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, agent_uninstalled, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, agent_uninstalled, host_key, jump_host_key, ssh_password_enc, jump_password_enc, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes WHERE id = ?`, id)
 	return scanNode(row)
 }
 
 func (s *Store) ListNodes() ([]Node, error) {
-	rows, err := s.db.Query(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, agent_uninstalled, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, agent_uninstalled, host_key, jump_host_key, ssh_password_enc, jump_password_enc, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -566,6 +584,15 @@ type NodeMetaPatch struct {
 	AppsRoot    *string
 	BenchRoot   *string
 	ModelsRoot  *string
+	// Connection credentials are replaced together after a successful SSH check.
+	Credentials *NodeCredentials
+}
+
+type NodeCredentials struct {
+	HostKey         string
+	JumpHostKey     string
+	SSHPasswordEnc  string
+	JumpPasswordEnc string
 }
 
 func (s *Store) PatchNodeMeta(nodeID string, p NodeMetaPatch) (*Node, error) {
@@ -573,6 +600,20 @@ func (s *Store) PatchNodeMeta(nodeID string, p NodeMetaPatch) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.Apply(n)
+	_, err = s.db.Exec(
+		`UPDATE nodes SET display_name=?, ssh_host=?, ssh_port=?, ssh_user=?, jump_host=?, jump_port=?, jump_user=?, status=?, host_key=?, jump_host_key=?, ssh_password_enc=?, jump_password_enc=?, apps_root=?, bench_root=?, models_root=?, updated_at=? WHERE id=?`,
+		n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.JumpHost, n.JumpPort, n.JumpUser, n.Status,
+		n.HostKey, n.JumpHostKey, n.SSHPasswordEnc, n.JumpPasswordEnc, n.AppsRoot, n.BenchRoot, n.ModelsRoot, time.Now().UTC(), nodeID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetNode(nodeID)
+}
+
+// Apply merges the patch into n using the same normalization as PatchNodeMeta.
+func (p NodeMetaPatch) Apply(n *Node) {
 	if p.DisplayName != nil && strings.TrimSpace(*p.DisplayName) != "" {
 		n.DisplayName = strings.TrimSpace(*p.DisplayName)
 	}
@@ -610,14 +651,15 @@ func (s *Store) PatchNodeMeta(nodeID string, p NodeMetaPatch) (*Node, error) {
 	if p.ModelsRoot != nil && strings.TrimSpace(*p.ModelsRoot) != "" {
 		n.ModelsRoot = strings.TrimSpace(*p.ModelsRoot)
 	}
-	_, err = s.db.Exec(
-		`UPDATE nodes SET display_name=?, ssh_host=?, ssh_port=?, ssh_user=?, jump_host=?, jump_port=?, jump_user=?, status=?, apps_root=?, bench_root=?, models_root=?, updated_at=? WHERE id=?`,
-		n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.JumpHost, n.JumpPort, n.JumpUser, n.Status, n.AppsRoot, n.BenchRoot, n.ModelsRoot, time.Now().UTC(), nodeID,
-	)
-	if err != nil {
-		return nil, err
+	if p.Credentials != nil {
+		n.HostKey = p.Credentials.HostKey
+		n.JumpHostKey = p.Credentials.JumpHostKey
+		n.SSHPasswordEnc = p.Credentials.SSHPasswordEnc
+		n.JumpPasswordEnc = p.Credentials.JumpPasswordEnc
 	}
-	return s.GetNode(nodeID)
+	if n.JumpHost == "" {
+		n.JumpHostKey, n.JumpPasswordEnc = "", ""
+	}
 }
 
 func (s *Store) UpdateNodeMeta(nodeID string, displayName, sshHost, sshUser, status *string, sshPort *int) (*Node, error) {
@@ -681,6 +723,7 @@ func scanNode(sc scanner) (*Node, error) {
 	if err := sc.Scan(
 		&n.ID, &n.DisplayName, &n.SSHHost, &n.SSHPort, &n.SSHUser, &n.JumpHost, &n.JumpPort, &n.JumpUser, &n.AgentTokenHash,
 		&n.Status, &n.Accelerator, &n.GPUCount, &n.GPUVRAMMiB, &n.AgentVersion, &n.AgentUninstalled,
+		&n.HostKey, &n.JumpHostKey, &n.SSHPasswordEnc, &n.JumpPasswordEnc,
 		&n.AppsRoot, &n.BenchRoot, &n.ModelsRoot, &lastSeen, &n.CreatedAt, &n.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -689,6 +732,9 @@ func scanNode(sc scanner) (*Node, error) {
 		t := lastSeen.Time
 		n.LastSeenAt = &t
 	}
+	n.SSHVerified = n.HostKey != "" && (n.JumpHost == "" || n.JumpHostKey != "")
+	n.HasPassword = n.SSHPasswordEnc != ""
+	n.JumpHasPassword = n.JumpPasswordEnc != ""
 	return &n, nil
 }
 

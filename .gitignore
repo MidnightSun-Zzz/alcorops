@@ -13,6 +13,9 @@ dist/
 *.tar.gz
 *.zip
 
+# Local server data: SQLite, generated secret key, and control-plane SSH key
+/data/
+
 # SQLite databases and WAL sidecars
 *.db
 *.db-shm

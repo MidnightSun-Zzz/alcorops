@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ func main() {
 	agentBinary := flag.String("agent-binary", envOr("ALCOROPS_AGENT_BINARY", "/usr/local/share/alcorops/alcorops-agent"), "Path or prefix for offline alcorops-agent binaries (-linux-amd64 / -linux-arm64 auto-resolved during SSH+SFTP bootstrap)")
 	sshKeyFile := flag.String("ssh-key-file", envOr("ALCOROPS_SSH_KEY_FILE", ""), "Read-only private key file for the control plane to log in to nodes")
 	jumpSSHKeyFile := flag.String("jump-ssh-key-file", envOr("ALCOROPS_JUMP_SSH_KEY_FILE", ""), "Read-only private key file for a separate SSH jump host login")
+	secretKey := flag.String("secret-key", envOr("ALCOROPS_SECRET_KEY", ""), "Key for encrypting saved node SSH passwords (defaults to <db dir>/secret.key)")
 	flag.Parse()
 
 	if *jwtSecret == "" {
@@ -79,6 +81,9 @@ func main() {
 	svc.AgentBinaryPath = *agentBinary
 	svc.SSHKeyFile = *sshKeyFile
 	svc.JumpSSHKeyFile = *jumpSSHKeyFile
+	if err := svc.InitCredentials(filepath.Dir(*dbPath), *secretKey); err != nil {
+		log.Fatalf("init node credentials: %v", err)
+	}
 	auth := api.NewAuthManager(*jwtSecret, 24*time.Hour, st)
 	router := api.NewRouter(svc, auth)
 

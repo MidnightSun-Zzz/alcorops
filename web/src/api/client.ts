@@ -377,11 +377,13 @@ export function createNode(body: {
   jump_host?: string
   jump_port?: number
   jump_user?: string
+  password?: string
+  jump_password?: string
   apps_root?: string
   bench_root?: string
   models_root?: string
 }) {
-  return apiFetch<{ node: Node; agent_token: string }>('/api/v1/nodes', {
+  return apiFetch<{ node: Node }>('/api/v1/nodes', {
     method: 'POST',
     body: JSON.stringify(body),
   })
@@ -397,6 +399,8 @@ export function updateNode(
     jump_host?: string
     jump_port?: number
     jump_user?: string
+    password?: string
+    jump_password?: string
     status?: string
     apps_root?: string
     bench_root?: string
@@ -420,6 +424,16 @@ export function bootstrapNode(nodeId: string, body: BootstrapNodeRequest) {
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+export function issueAgentToken(nodeId: string) {
+  return apiFetch<{ agent_token: string }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/agent-token`, {
+    method: 'POST',
+  })
+}
+
+export function getSSHPublicKey() {
+  return apiFetch<{ public_key: string }>('/api/v1/system/ssh-public-key')
 }
 
 export function upgradeNodeAgent(nodeId: string) {

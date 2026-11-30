@@ -143,7 +143,7 @@ func (s *Service) StartAgentUpgrade(
 	go func() {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		roots := protocol.BootstrapNodeRequest{AppsRoot: expectedAppsRoot, ModelsRoot: expectedModelsRoot, BenchRoot: expectedBenchRoot}
+		roots := agentRoots{AppsRoot: expectedAppsRoot, ModelsRoot: expectedModelsRoot, BenchRoot: expectedBenchRoot}
 		s.executeAgentUpgrade(bgCtx, task.ID, nodeID, pkg, sumHex, binSize, arch, snap.AgentVersion, roots, steps)
 	}()
 
@@ -157,7 +157,7 @@ func (s *Service) executeAgentUpgrade(
 	expectedSHA string,
 	binSize int64,
 	arch, previousVersion string,
-	expectedReq protocol.BootstrapNodeRequest,
+	expectedRoots agentRoots,
 	steps []protocol.BootstrapStep,
 ) {
 	setStep := func(idx int, status, detail, msg string) {
@@ -216,7 +216,7 @@ func (s *Service) executeAgentUpgrade(
 	for time.Now().Before(confirmDeadline) {
 		snap, connectedAt, ok := s.Hub.ConnectedHeartbeat(nodeID)
 		if ok && connectedAt.After(restartAt) && snap.UpgradeID == taskID {
-			confirmErr = verifyBootstrapHeartbeat(snap, expectedReq, pkg.version)
+			confirmErr = verifyBootstrapHeartbeat(snap, expectedRoots, pkg.version)
 			if confirmErr == nil {
 				commitCtx, cancel := context.WithDeadline(ctx, confirmDeadline)
 				confirmErr = s.ProxyRaw(commitCtx, nodeID, http.MethodPost, "/agent/v1/self-upgrade/commit",

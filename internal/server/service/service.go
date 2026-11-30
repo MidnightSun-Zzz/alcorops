@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 
 	serverassets "github.com/alcorops/alcorops/internal/server"
@@ -34,10 +35,15 @@ type Service struct {
 	AgentBinaryPath string
 	SSHKeyFile      string
 	JumpSSHKeyFile  string
-	inflightMu      sync.Mutex
-	inflight        map[string]inflightAction
-	benchMu         sync.Mutex
-	benchHubs       map[string]*benchStreamHub
+	// ProbeNode replaces the real SSH connection check (used by tests).
+	ProbeNode     func(context.Context, NodeConnection) (NodeConnectionResult, error)
+	secretKey     []byte
+	sshSigner     ssh.Signer
+	jumpSSHSigner ssh.Signer
+	inflightMu    sync.Mutex
+	inflight      map[string]inflightAction
+	benchMu       sync.Mutex
+	benchHubs     map[string]*benchStreamHub
 }
 
 func New(st *store.Store, h *hub.Hub) *Service {

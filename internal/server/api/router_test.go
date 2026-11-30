@@ -3,11 +3,13 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +28,10 @@ import (
 	"github.com/alcorops/alcorops/internal/shared/tunnel"
 )
 
+func stubProbeNode(context.Context, service.NodeConnection) (service.NodeConnectionResult, error) {
+	return service.NodeConnectionResult{HostKey: "SHA256:test"}, nil
+}
+
 func TestEndToEndAuthTunnelTemplatesAndSkillZip(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "e2e.db"))
 	if err != nil {
@@ -39,6 +45,7 @@ func TestEndToEndAuthTunnelTemplatesAndSkillZip(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -185,6 +192,7 @@ func TestSPAFallbackAndAPI404(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -275,6 +283,7 @@ func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -395,25 +404,38 @@ func TestPhase3SettingsBootstrapAndDeployRoutes(t *testing.T) {
 	}
 
 	// 3. Operator cannot POST bootstrap -> 403
-	oBootResp := doReq(opTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"auth_method":"password","password":"x"}`)
+	oBootResp := doReq(opTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"operation":"install"}`)
 	_ = oBootResp.Body.Close()
 	if oBootResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected operator POST bootstrap 403, got %d", oBootResp.StatusCode)
 	}
 
-	// 4. Admin POST bootstrap with invalid params -> 400
-	rejectedKey := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap",
-		`{"auth_method":"key","private_key":"test fixture","passphrase":"test fixture"}`)
-	rejectedBody, _ := io.ReadAll(rejectedKey.Body)
-	_ = rejectedKey.Body.Close()
-	if rejectedKey.StatusCode != http.StatusBadRequest || !strings.Contains(string(rejectedBody), "invalid bootstrap request") {
-		t.Fatalf("bootstrap accepted an uploaded key: %d", rejectedKey.StatusCode)
+	// 4. Admin bootstrap no longer accepts per-request SSH credentials
+	legacyResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap",
+		`{"operation":"install","auth_method":"password","password":"x"}`)
+	legacyBody, _ := io.ReadAll(legacyResp.Body)
+	_ = legacyResp.Body.Close()
+	if legacyResp.StatusCode != http.StatusBadRequest || !strings.Contains(string(legacyBody), "invalid bootstrap request") {
+		t.Fatalf("bootstrap accepted per-request SSH credentials: %d %s", legacyResp.StatusCode, legacyBody)
 	}
 
-	aBootResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"auth_method":"password","password":"","server_ws_url":"ws://127.0.0.1:8080/api/v1/agent/connect","rotate_token":true}`)
-	_ = aBootResp.Body.Close()
-	if aBootResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected admin invalid bootstrap 400, got %d", aBootResp.StatusCode)
+	badOpResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap", `{"operation":"upgrade"}`)
+	_ = badOpResp.Body.Close()
+	if badOpResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected unknown bootstrap operation 400, got %d", badOpResp.StatusCode)
+	}
+
+	installedResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/bootstrap",
+		`{"operation":"install","server_ws_url":"ws://127.0.0.1:8080/api/v1/agent/connect"}`)
+	_ = installedResp.Body.Close()
+	if installedResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected install on online node 409, got %d", installedResp.StatusCode)
+	}
+
+	tokenResp := doReq(adminTok, http.MethodPost, "/api/v1/nodes/scgpu/agent-token", "")
+	_ = tokenResp.Body.Close()
+	if tokenResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected agent-token on installed node 409, got %d", tokenResp.StatusCode)
 	}
 
 	// 5. Operator POST deploy -> 201 + audit log
@@ -460,6 +482,7 @@ func TestPhase4BenchmarksRBACStreamCompareAndDesensitization(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -716,6 +739,7 @@ func TestNodeEditAndDeleteRequiresVerifiedUninstall(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -837,6 +861,7 @@ func TestMaintenanceModeReconnectAndGuards(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -977,6 +1002,7 @@ func TestSelfServiceChangePasswordAndLastAdminGuard(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -1051,6 +1077,7 @@ func TestAsyncDeployTaskPartialFailureAndPreflightRoutes(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -1207,6 +1234,7 @@ func TestAsyncRollbackTaskProgressAndPreflightRoute(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -1348,6 +1376,7 @@ func TestArchiveAndRestoreProxyRoutes(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewServer(NewRouter(svc, auth))
 	defer ts.Close()
@@ -1503,6 +1532,7 @@ func TestJumpHostCRUDAndTunnelAgentUpgrade(t *testing.T) {
 
 	h := hub.New()
 	svc := service.New(st, h)
+	svc.ProbeNode = stubProbeNode
 	svc.AgentBinaryPath = binDir
 	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
 	ts := httptest.NewTLSServer(NewRouter(svc, auth))
@@ -1700,5 +1730,88 @@ func TestJumpHostCRUDAndTunnelAgentUpgrade(t *testing.T) {
 	}
 	if !hasAudit {
 		t.Fatal("expected node.agent_upgrade audit log entry")
+	}
+}
+
+func TestNodeRegisterRequiresConnectionAndDeletesUninstalledNode(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "register.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(st, hub.New())
+	if err := svc.InitCredentials(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+	doReq := func(method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	status, body := doReq(http.MethodPost, "/api/v1/nodes",
+		fmt.Sprintf(`{"id":"unreachable","ssh_host":"127.0.0.1","ssh_port":%d,"password":"secret-pass"}`, closedPort))
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "无法连接") {
+		t.Fatalf("expected unreachable node rejected with 422, got %d %s", status, body)
+	}
+	if _, err := st.GetNode("unreachable"); err == nil {
+		t.Fatal("unreachable node must not be saved")
+	}
+
+	svc.ProbeNode = stubProbeNode
+	status, body = doReq(http.MethodPost, "/api/v1/nodes",
+		`{"id":"fresh","ssh_host":"10.0.0.30","password":"secret-pass"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("expected node created, got %d %s", status, body)
+	}
+	if strings.Contains(body, "secret-pass") || strings.Contains(body, "password_enc") {
+		t.Fatalf("create response leaked password material: %s", body)
+	}
+	var created struct {
+		Node store.Node `json:"node"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+	if !created.Node.SSHVerified || !created.Node.HasPassword || !created.Node.AgentUninstalled {
+		t.Fatalf("unexpected created node flags: %+v", created.Node)
+	}
+
+	if status, body = doReq(http.MethodPost, "/api/v1/nodes/fresh/agent-token", ""); status != http.StatusOK || !strings.Contains(body, "token") {
+		t.Fatalf("expected manual install token, got %d %s", status, body)
+	}
+	if status, body = doReq(http.MethodDelete, "/api/v1/nodes/fresh", ""); status != http.StatusOK {
+		t.Fatalf("expected node without agent to be deletable, got %d %s", status, body)
 	}
 }

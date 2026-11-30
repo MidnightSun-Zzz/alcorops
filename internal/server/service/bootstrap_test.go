@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,8 +25,6 @@ import (
 	"github.com/alcorops/alcorops/internal/server/store"
 	"github.com/alcorops/alcorops/internal/shared/protocol"
 )
-
-const fixtureHostFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 func writeEphemeralSSHKey(t *testing.T) (string, ssh.PublicKey) {
 	t.Helper()
@@ -48,15 +47,14 @@ func writeEphemeralSSHKey(t *testing.T) (string, ssh.PublicKey) {
 	return path, publicKey
 }
 
-func TestBootstrapSSHAuthLoadsOnlyProtectedKeyFile(t *testing.T) {
+func TestLoadSSHSignerRequiresProtectedKeyFile(t *testing.T) {
 	keyFile, _ := writeEphemeralSSHKey(t)
 	for name, path := range map[string]string{
-		"unconfigured": "",
-		"directory":    filepath.Dir(keyFile),
-		"missing":      keyFile + ".missing",
+		"directory": filepath.Dir(keyFile),
+		"missing":   keyFile + ".missing",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := bootstrapSSHAuth("key", "", path, "ALCOROPS_SSH_KEY_FILE"); err == nil {
+			if _, err := loadSSHSigner(path, "ALCOROPS_SSH_KEY_FILE"); err == nil {
 				t.Fatal("invalid key location was accepted")
 			}
 		})
@@ -64,117 +62,360 @@ func TestBootstrapSSHAuthLoadsOnlyProtectedKeyFile(t *testing.T) {
 	if err := os.Chmod(keyFile, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bootstrapSSHAuth("key", "", keyFile, "ALCOROPS_SSH_KEY_FILE"); err == nil {
+	if _, err := loadSSHSigner(keyFile, "ALCOROPS_SSH_KEY_FILE"); err == nil {
 		t.Fatal("a key readable by other users was accepted")
 	}
 	if err := os.Chmod(keyFile, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bootstrapSSHAuth("key", "", keyFile, "ALCOROPS_SSH_KEY_FILE"); err != nil {
+	if _, err := loadSSHSigner(keyFile, "ALCOROPS_SSH_KEY_FILE"); err != nil {
 		t.Fatalf("read-only managed key was rejected: %v", err)
 	}
 }
 
-func TestValidateBootstrapRequestAndSecretHygiene(t *testing.T) {
+func TestInitCredentialsGeneratesStableKeys(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(nil, nil)
+	if err := svc.InitCredentials(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	pub := svc.ControlPublicKey()
+	if !strings.HasPrefix(pub, "ssh-ed25519 ") {
+		t.Fatalf("unexpected control public key: %q", pub)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "ssh", "id_ed25519.pub")); err != nil || strings.TrimSpace(string(data)) != pub {
+		t.Fatalf("public key file = %q (%v), want %q", data, err, pub)
+	}
+	enc, err := svc.encryptSecret("p@ss word")
+	if err != nil || enc == "" || strings.Contains(enc, "p@ss") {
+		t.Fatalf("encryptSecret = %q, %v", enc, err)
+	}
+
+	reloaded := New(nil, nil)
+	if err := reloaded.InitCredentials(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.ControlPublicKey() != pub {
+		t.Fatal("control key changed after restart")
+	}
+	if plain, err := reloaded.decryptSecret(enc); err != nil || plain != "p@ss word" {
+		t.Fatalf("decryptSecret = %q, %v", plain, err)
+	}
+
+	other := New(nil, nil)
+	if err := other.InitCredentials(t.TempDir(), "another-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.decryptSecret(enc); err == nil {
+		t.Fatal("password decrypted with a different secret key")
+	}
+}
+
+func mockAddr(t *testing.T, addr string) (string, int) {
+	t.Helper()
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var port int
+	_, _ = fmt.Sscanf(portText, "%d", &port)
+	return host, port
+}
+
+func TestCheckNodeConnection(t *testing.T) {
+	svc := New(nil, nil)
+	if err := svc.InitCredentials(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var commands []string
+	addr, fingerprint := startMockSSHServer(t, &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+			if string(pw) == "right" {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("denied")
+		},
+	}, func(cmd string) string {
+		mu.Lock()
+		commands = append(commands, cmd)
+		mu.Unlock()
+		return ""
+	}, false)
+	host, port := mockAddr(t, addr)
+
+	result, err := svc.CheckNodeConnection(t.Context(), NodeConnection{Host: host, Port: port, User: "ops", Password: "right"})
+	if err != nil {
+		t.Fatalf("password login failed: %v", err)
+	}
+	if result.HostKey != fingerprint {
+		t.Fatalf("captured host key %q, want %q", result.HostKey, fingerprint)
+	}
+	mu.Lock()
+	if len(commands) != 1 || !strings.HasPrefix(commands[0], "sudo -S ") {
+		t.Fatalf("non-root user was not checked with sudo: %q", commands)
+	}
+	mu.Unlock()
+
+	var connErr *ConnectionError
+	_, err = svc.CheckNodeConnection(t.Context(), NodeConnection{Host: host, Port: port, User: "root", Password: "wrong"})
+	if !errors.As(err, &connErr) || !strings.Contains(err.Error(), "登录失败") {
+		t.Fatalf("wrong password: %v", err)
+	}
+	_, err = svc.CheckNodeConnection(t.Context(), NodeConnection{Host: host, Port: port, User: "root", Password: "right", HostKey: "SHA256:other"})
+	if !errors.As(err, &connErr) || !strings.Contains(err.Error(), "身份已变化") {
+		t.Fatalf("changed host key: %v", err)
+	}
+}
+
+func TestDialNodeViaJumpHost(t *testing.T) {
+	svc := New(nil, nil)
+	targetKey, targetPub := writeEphemeralSSHKey(t)
+	jumpKey, jumpPub := writeEphemeralSSHKey(t)
+	svc.SSHKeyFile, svc.JumpSSHKeyFile = targetKey, jumpKey
+	if err := svc.InitCredentials(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	targetAddr, targetFingerprint := startMockSSHServer(t, &ssh.ServerConfig{
+		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
+			if c.User() == "root" && string(pub.Marshal()) == string(targetPub.Marshal()) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("unauthorized target key")
+		},
+	}, func(cmd string) string {
+		return "via-jump:" + cmd
+	}, false)
+	jumpAddr, jumpFingerprint := startMockSSHServer(t, &ssh.ServerConfig{
+		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
+			if c.User() == "jumpops" && string(pub.Marshal()) == string(jumpPub.Marshal()) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("unauthorized jump key")
+		},
+	}, nil, true)
+	tHost, tPort := mockAddr(t, targetAddr)
+	jHost, jPort := mockAddr(t, jumpAddr)
+	conn := NodeConnection{Host: tHost, Port: tPort, User: "root", JumpHost: jHost, JumpPort: jPort, JumpUser: "jumpops"}
+
+	cli, closeFn, result, err := svc.dialNode(t.Context(), conn)
+	if err != nil {
+		t.Fatalf("dial via jump host failed: %v", err)
+	}
+	if result.HostKey != targetFingerprint || result.JumpHostKey != jumpFingerprint {
+		t.Fatalf("captured keys %+v", result)
+	}
+	out, err := runSSHCommand(t.Context(), cli, "uname -m")
+	closeFn()
+	if err != nil || out != "via-jump:uname -m" {
+		t.Fatalf("proxied command = %q, %v", out, err)
+	}
+
+	stored := conn
+	stored.HostKey, stored.JumpHostKey = targetFingerprint, jumpFingerprint
+	if _, closeFn, _, err := svc.dialNode(t.Context(), stored); err != nil {
+		t.Fatalf("dial with saved keys failed: %v", err)
+	} else {
+		closeFn()
+	}
+	bad := stored
+	bad.JumpHostKey = targetFingerprint
+	if _, _, _, err := svc.dialNode(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "跳板机") {
+		t.Fatalf("first hop should reject a changed key: %v", err)
+	}
+	bad = stored
+	bad.HostKey = jumpFingerprint
+	if _, _, _, err := svc.dialNode(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "目标机") {
+		t.Fatalf("second hop should reject a changed key: %v", err)
+	}
+
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	go func() {
+		conn, err := silent.Accept()
+		if err == nil {
+			defer conn.Close()
+			_, _ = io.Copy(io.Discard, conn)
+		}
+	}()
+	stuck := conn
+	stuck.Port = silent.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	if _, _, _, err := svc.dialNode(ctx, stuck); err == nil || ctx.Err() == nil {
+		t.Fatalf("second-hop handshake should stop with the task context: %v", err)
+	}
+}
+
+func TestValidateBootstrapRequestUsesSavedConnection(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "bootstrap.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	fakeBin := filepath.Join(t.TempDir(), "alcorops-agent")
+	if err := os.WriteFile(fakeBin, []byte("ELF"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(st, hub.New())
+	svc.AgentBinaryPath = fakeBin
+	if err := svc.InitCredentials(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	pwEnc, _ := svc.encryptSecret("target-secret")
+	jumpEnc, _ := svc.encryptSecret("jump-secret")
 
-	node, rawToken, err := st.CreateNode(store.Node{
-		ID:      "gpu-02",
-		SSHHost: "127.0.0.1",
-		SSHPort: 22,
-		SSHUser: "root",
+	unverified, _, err := st.CreateNode(store.Node{ID: "new", SSHHost: "192.0.2.10", SSHPort: 22, SSHUser: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ValidateBootstrapRequest(unverified, protocol.BootstrapNodeRequest{Operation: "install"}); err == nil {
+		t.Fatal("install accepted a node that never connected")
+	}
+
+	node, _, err := st.CreateNode(store.Node{
+		ID: "gpu", SSHHost: "192.0.2.50", SSHPort: 22, SSHUser: "ops",
+		JumpHost: "bastion.example.test", JumpPort: 2222, JumpUser: "jumpops",
+		AppsRoot: "/opt/ai/apps", ModelsRoot: "/opt/ai/models",
+		HostKey: "SHA256:target", JumpHostKey: "SHA256:jump",
+		SSHPasswordEnc: pwEnc, JumpPasswordEnc: jumpEnc,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	fakeBin := filepath.Join(t.TempDir(), "alcorops-agent")
-	if err := os.WriteFile(fakeBin, []byte("ELF-MOCK-AGENT"), 0o755); err != nil {
-		t.Fatal(err)
+	ws := "ws://192.0.2.7:18080/api/v1/agent/connect"
+	plan, err := svc.ValidateBootstrapRequest(node, protocol.BootstrapNodeRequest{Operation: "install", ServerWSURL: ws})
+	if err != nil {
+		t.Fatalf("install plan: %v", err)
 	}
-
-	svc := New(st, hub.New())
-	svc.AgentBinaryPath = fakeBin
-	svc.SSHKeyFile, _ = writeEphemeralSSHKey(t)
-
-	// 1. Invalid auth_method
-	err = svc.ValidateBootstrapRequest(node, &protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "kerberos",
-		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
-		RotateToken:     true,
-	})
-	if err == nil {
-		t.Fatal("expected error for invalid auth_method")
+	if plan.Conn.Password != "target-secret" || plan.Conn.JumpPassword != "jump-secret" ||
+		plan.Conn.HostKey != "SHA256:target" || plan.Conn.JumpHostKey != "SHA256:jump" || plan.Conn.JumpPort != 2222 {
+		t.Fatalf("plan did not use the saved connection: %+v", plan.Conn)
 	}
-
-	// 2. Invalid WS URL
-	err = svc.ValidateBootstrapRequest(node, &protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "ephemeral-pass",
-		ServerWSURL:     "http://127.0.0.1:8080/api/v1/agent/connect",
-		RotateToken:     true,
-	})
-	if err == nil {
-		t.Fatal("expected error for non-ws/wss server_ws_url")
+	if plan.Roots.BenchRoot != "/data/ai/bench" || plan.Roots.AppsRoot != "/opt/ai/apps" {
+		t.Fatalf("unexpected roots: %+v", plan.Roots)
 	}
-
-	// 4. Wrong agent_token without rotate_token
-	err = svc.ValidateBootstrapRequest(node, &protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "ephemeral-pass",
-		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
-		AgentToken:      "wrong-token",
-	})
-	if err == nil {
-		t.Fatal("expected error for mismatched agent_token")
-	}
-
-	// Key authentication uses the preconfigured file instead of the request body.
-	reqKey := protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "key",
-		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
-		RotateToken:     true,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &reqKey); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.prepareBootstrapSSH(reqKey); err != nil {
-		t.Fatalf("expected valid managed key bootstrap configuration, got: %v", err)
-	}
-
-	// 6. Valid password auth + matching existing token
-	reqPass := protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "super-secret-password-999",
-		ServerWSURL:     "wss://127.0.0.1:8443/api/v1/agent/connect",
-		AgentToken:      rawToken,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &reqPass); err != nil {
-		t.Fatalf("expected valid password bootstrap request, got: %v", err)
-	}
-
-	// 7. Secret hygiene: sanitized payload must contain zero secrets
-	for _, sanitized := range []sanitizedBootstrapPayload{
-		sanitizeBootstrapPayload(reqKey),
-		sanitizeBootstrapPayload(reqPass),
-	} {
-		b, _ := json.Marshal(sanitized)
-		text := string(b)
-		for _, secret := range []string{"BEGIN OPENSSH", svc.SSHKeyFile, "super-secret-password-999", rawToken} {
-			if strings.Contains(text, secret) {
-				t.Fatalf("sanitized payload leaked secret %q: %s", secret, text)
-			}
+	payload, _ := json.Marshal(plan.sanitized())
+	for _, secret := range []string{"target-secret", "jump-secret"} {
+		if strings.Contains(string(payload), secret) {
+			t.Fatalf("task payload leaked %q: %s", secret, payload)
 		}
 	}
+	if _, err := svc.ValidateBootstrapRequest(node, protocol.BootstrapNodeRequest{Operation: "install", ServerWSURL: "http://x"}); err == nil {
+		t.Fatal("non-websocket control plane URL accepted")
+	}
+	if _, err := svc.ValidateBootstrapRequest(node, protocol.BootstrapNodeRequest{Operation: "upgrade", ServerWSURL: ws}); err == nil {
+		t.Fatal("unknown operation accepted")
+	}
+	if _, err := svc.ValidateBootstrapRequest(node, protocol.BootstrapNodeRequest{Operation: "uninstall"}); err != nil {
+		t.Fatalf("uninstall plan: %v", err)
+	}
+	if err := st.SetAgentUninstalled(node.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	installed, _ := st.GetNode(node.ID)
+	if _, err := svc.ValidateBootstrapRequest(installed, protocol.BootstrapNodeRequest{Operation: "install", ServerWSURL: ws}); !IsAgentInstalledError(err) {
+		t.Fatalf("install over an existing agent: %v", err)
+	}
+}
+
+func TestVerifyBootstrapHeartbeat(t *testing.T) {
+	roots := agentRoots{AppsRoot: "/opt/ai/apps", ModelsRoot: "/opt/ai/models", BenchRoot: "/opt/ai/bench"}
+	snap := protocol.HeartbeatPayload{
+		AgentVersion: "1.2.3",
+		AppsRoot:     "/opt/ai/apps/",
+		ModelsRoot:   "/opt/ai/models",
+		BenchRoot:    "/opt/ai/bench",
+	}
+	if err := verifyBootstrapHeartbeat(snap, roots, "1.2.3"); err != nil {
+		t.Fatalf("expected matching heartbeat to verify, got: %v", err)
+	}
+	if err := verifyBootstrapHeartbeat(snap, roots, "1.2.4"); err == nil {
+		t.Fatal("expected version mismatch error")
+	}
+	badBench := snap
+	badBench.BenchRoot = "/data/ai/bench"
+	if err := verifyBootstrapHeartbeat(badBench, roots, "1.2.3"); err == nil || !strings.Contains(err.Error(), "bench_root") {
+		t.Fatalf("expected bench_root mismatch error, got: %v", err)
+	}
+	if err := verifyBootstrapHeartbeat(protocol.HeartbeatPayload{AgentVersion: "1.2.3"}, roots, "1.2.3"); err == nil {
+		t.Fatal("expected error when heartbeat omits active directories")
+	}
+}
+
+func TestUninstallAgentOverSSHAllowsNodeDeletion(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "uninstall.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	commands := make(chan string, 1)
+	addr, fingerprint := startMockSSHServer(t, &ssh.ServerConfig{
+		PasswordCallback: func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+			if string(pw) == "fixture" {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("denied")
+		},
+	}, func(cmd string) string {
+		commands <- cmd
+		return ""
+	}, false)
+	host, port := mockAddr(t, addr)
+	svc := New(st, hub.New())
+	if err := svc.InitCredentials(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	pwEnc, _ := svc.encryptSecret("fixture")
+	node, _, err := st.CreateNode(store.Node{ID: "test-node", SSHHost: host, SSHPort: port, SSHUser: "root", HostKey: fingerprint, SSHPasswordEnc: pwEnc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAgentUninstalled(node.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteNode(node.ID); err == nil {
+		t.Fatal("node must not be deleted before verified uninstall")
+	}
+	task, err := svc.StartBootstrapNode(t.Context(), node.ID, protocol.BootstrapNodeRequest{Operation: "uninstall"}, &store.User{ID: "test-operator"}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case cmd := <-commands:
+		for _, part := range []string{"systemctl stop", "systemctl disable", "/etc/alcorops-agent/agent.env", "/usr/local/bin/alcorops-agent"} {
+			if !strings.Contains(cmd, part) {
+				t.Fatalf("uninstall did not include %s", part)
+			}
+		}
+		if strings.Contains(cmd, "docker") || strings.Contains(cmd, "/data/ai") {
+			t.Fatal("uninstall touches model workloads")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("uninstall did not run on the SSH target")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		current, err := st.GetTask(task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch current.Status {
+		case "failed":
+			t.Fatal(current.ErrorMsg)
+		case "succeeded":
+			if err := st.DeleteNode(node.ID); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("uninstall did not complete")
 }
 
 func TestNormalizeLinuxArch(t *testing.T) {
@@ -289,187 +530,6 @@ func TestResolveAgentBinaryForArch(t *testing.T) {
 	})
 }
 
-func TestValidateBootstrapRequestBenchRoot(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "bootbench.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	node, _, err := st.CreateNode(store.Node{
-		ID:        "node-bench",
-		SSHHost:   "10.0.0.10",
-		BenchRoot: "/custom/bench",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	fakeBin := filepath.Join(t.TempDir(), "alcorops-agent")
-	if err := os.WriteFile(fakeBin, []byte("ELF"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	svc := New(st, hub.New())
-	svc.AgentBinaryPath = fakeBin
-
-	req := protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "pass123",
-		ServerWSURL:     "ws://127.0.0.1:8080/api/v1/agent/connect",
-		RotateToken:     true,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &req); err != nil {
-		t.Fatalf("expected valid bootstrap request, got: %v", err)
-	}
-	if req.BenchRoot != "/custom/bench" {
-		t.Fatalf("expected BenchRoot defaulted from node to /custom/bench, got %q", req.BenchRoot)
-	}
-
-	badReq := req
-	badReq.BenchRoot = "relative/bench"
-	if err := svc.ValidateBootstrapRequest(node, &badReq); err == nil {
-		t.Fatal("expected error for non-absolute bench_root")
-	}
-
-	unsafeReq := req
-	unsafeReq.BenchRoot = "/bad path;rm -rf /"
-	if err := svc.ValidateBootstrapRequest(node, &unsafeReq); err == nil {
-		t.Fatal("expected error for unsafe bench_root")
-	}
-}
-
-func TestVerifyBootstrapHeartbeat(t *testing.T) {
-	req := protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AppsRoot:        "/opt/ai/apps",
-		ModelsRoot:      "/opt/ai/models",
-		BenchRoot:       "/opt/ai/bench",
-	}
-	snap := protocol.HeartbeatPayload{
-		AgentVersion: "1.2.3",
-		AppsRoot:     "/opt/ai/apps/",
-		ModelsRoot:   "/opt/ai/models",
-		BenchRoot:    "/opt/ai/bench",
-	}
-	if err := verifyBootstrapHeartbeat(snap, req, "1.2.3"); err != nil {
-		t.Fatalf("expected matching heartbeat to verify, got: %v", err)
-	}
-	if err := verifyBootstrapHeartbeat(snap, req, "dev"); err == nil {
-		t.Fatalf("expected dev control plane to accept agent version, got: %v", err)
-	}
-	if err := verifyBootstrapHeartbeat(snap, req, "1.2.4"); err == nil {
-		t.Fatal("expected version mismatch error")
-	}
-
-	badBench := snap
-	badBench.BenchRoot = "/data/ai/bench"
-	if err := verifyBootstrapHeartbeat(badBench, req, "1.2.3"); err == nil || !strings.Contains(err.Error(), "bench_root") {
-		t.Fatalf("expected bench_root mismatch error, got: %v", err)
-	}
-
-	missingDirs := protocol.HeartbeatPayload{AgentVersion: "1.2.3"}
-	if err := verifyBootstrapHeartbeat(missingDirs, req, "1.2.3"); err == nil {
-		t.Fatal("expected error when heartbeat omits active directories")
-	}
-}
-
-func TestValidateBootstrapRequestJumpHostAndSecretHygiene(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "bootjump.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	node, _, err := st.CreateNode(store.Node{
-		ID:       "scgpu",
-		SSHHost:  "192.0.2.50",
-		SSHPort:  22,
-		SSHUser:  "root",
-		JumpHost: "bastion.example.test",
-		JumpPort: 2222,
-		JumpUser: "jumpops",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	fakeBin := filepath.Join(t.TempDir(), "alcorops-agent")
-	if err := os.WriteFile(fakeBin, []byte("ELF"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	svc := New(st, hub.New())
-	svc.AgentBinaryPath = fakeBin
-	svc.JumpSSHKeyFile, _ = writeEphemeralSSHKey(t)
-
-	// 1. Inherits jump host/port/user when JumpHost omitted and DisableJump is false
-	reqInherit := protocol.BootstrapNodeRequest{
-		JumpFingerprint: fixtureHostFingerprint,
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "target-pass",
-		ServerWSURL:     "ws://192.0.2.7:18080/api/v1/agent/connect",
-		RotateToken:     true,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &reqInherit); err != nil {
-		t.Fatalf("expected inherited jump bootstrap valid, got: %v", err)
-	}
-	if reqInherit.JumpHost != "bastion.example.test" || reqInherit.JumpPort != 2222 || reqInherit.JumpUser != "jumpops" || reqInherit.JumpAuthMethod != "same" {
-		t.Fatalf("unexpected inherited jump config: %+v", reqInherit)
-	}
-
-	// 2. DisableJump clears inherited jump host
-	reqDirect := protocol.BootstrapNodeRequest{
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "target-pass",
-		DisableJump:     true,
-		ServerWSURL:     "ws://192.0.2.7:18080/api/v1/agent/connect",
-		RotateToken:     true,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &reqDirect); err != nil {
-		t.Fatalf("expected direct bootstrap with DisableJump valid, got: %v", err)
-	}
-	if reqDirect.JumpHost != "" {
-		t.Fatalf("expected JumpHost cleared with DisableJump=true, got %q", reqDirect.JumpHost)
-	}
-
-	// 3. Separate jump credentials validated and never serialized in sanitizedBootstrapPayload
-	reqJumpKey := protocol.BootstrapNodeRequest{
-		JumpFingerprint: fixtureHostFingerprint,
-		HostFingerprint: fixtureHostFingerprint,
-		AuthMethod:      "password",
-		Password:        "target-secret-pass",
-		JumpHost:        "bastion.example.test",
-		JumpPort:        22,
-		JumpUser:        "root",
-		JumpAuthMethod:  "key",
-		JumpPassword:    "jump-extra-secret",
-		ServerWSURL:     "ws://192.0.2.7:18080/api/v1/agent/connect",
-		RotateToken:     true,
-	}
-	if err := svc.ValidateBootstrapRequest(node, &reqJumpKey); err != nil {
-		t.Fatalf("expected independent jump key valid, got: %v", err)
-	}
-	if _, err := svc.prepareBootstrapSSH(reqJumpKey); err != nil {
-		t.Fatalf("expected configured jump key, got: %v", err)
-	}
-	sanitizedBytes, _ := json.Marshal(sanitizeBootstrapPayload(reqJumpKey))
-	sanitizedText := string(sanitizedBytes)
-	for _, secret := range []string{"target-secret-pass", "BEGIN OPENSSH", svc.JumpSSHKeyFile, "jump-extra-secret"} {
-		if strings.Contains(sanitizedText, secret) {
-			t.Fatalf("sanitized payload leaked jump secret %q: %s", secret, sanitizedText)
-		}
-	}
-
-	// 4. Reject invalid jump_auth_method
-	badAuth := reqInherit
-	badAuth.JumpAuthMethod = "kerberos"
-	if err := svc.ValidateBootstrapRequest(node, &badAuth); err == nil {
-		t.Fatal("expected error for invalid jump_auth_method")
-	}
-}
-
 func startMockSSHServer(t *testing.T, cfg *ssh.ServerConfig, onExec func(cmd string) string, allowDirectTCPIP bool) (string, string) {
 	t.Helper()
 	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
@@ -577,168 +637,6 @@ func startMockSSHServer(t *testing.T, cfg *ssh.ServerConfig, onExec func(cmd str
 		}
 	}()
 	return ln.Addr().String(), ssh.FingerprintSHA256(hostSigner.PublicKey())
-}
-
-func TestDialBootstrapSSHViaJumpHost(t *testing.T) {
-	svc := New(nil, nil)
-	targetKey, targetPub := writeEphemeralSSHKey(t)
-	jumpKey, jumpPub := writeEphemeralSSHKey(t)
-	svc.SSHKeyFile, svc.JumpSSHKeyFile = targetKey, jumpKey
-	dial := func(ctx context.Context, req protocol.BootstrapNodeRequest) (*ssh.Client, func(), error) {
-		config, err := svc.prepareBootstrapSSH(req)
-		if err != nil {
-			return nil, nil, err
-		}
-		return dialBootstrapSSH(ctx, req, config)
-	}
-
-	targetAddr, targetFingerprint := startMockSSHServer(t, &ssh.ServerConfig{
-		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
-			if c.User() == "root" && string(pub.Marshal()) == string(targetPub.Marshal()) {
-				return &ssh.Permissions{}, nil
-			}
-			return nil, fmt.Errorf("unauthorized target key")
-		},
-	}, func(cmd string) string {
-		return "via-jump:" + cmd
-	}, false)
-
-	jumpAddr, jumpFingerprint := startMockSSHServer(t, &ssh.ServerConfig{
-		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
-			if c.User() == "jumpops" && string(pub.Marshal()) == string(jumpPub.Marshal()) {
-				return &ssh.Permissions{}, nil
-			}
-			return nil, fmt.Errorf("unauthorized jump key")
-		},
-	}, nil, true)
-
-	tHost, tPortStr, _ := net.SplitHostPort(targetAddr)
-	jHost, jPortStr, _ := net.SplitHostPort(jumpAddr)
-	var tPort, jPort int
-	_, _ = fmt.Sscanf(tPortStr, "%d", &tPort)
-	_, _ = fmt.Sscanf(jPortStr, "%d", &jPort)
-
-	req := protocol.BootstrapNodeRequest{
-		HostFingerprint: targetFingerprint,
-		JumpFingerprint: jumpFingerprint,
-		SSHHost:         tHost,
-		SSHPort:         tPort,
-		SSHUser:         "root",
-		AuthMethod:      "key",
-		JumpHost:        jHost,
-		JumpPort:        jPort,
-		JumpUser:        "jumpops",
-		JumpAuthMethod:  "key",
-	}
-	cli, closeFn, err := dial(t.Context(), req)
-	if err != nil {
-		t.Fatalf("dialBootstrapSSH via jump host failed: %v", err)
-	}
-	defer closeFn()
-
-	out, err := runSSHCommand(t.Context(), cli, "uname -m")
-	if err != nil {
-		t.Fatalf("runSSHCommand through jump host failed: %v", err)
-	}
-	if out != "via-jump:uname -m" {
-		t.Fatalf("unexpected proxied command output: %q", out)
-	}
-
-	bad := req
-	bad.JumpFingerprint = targetFingerprint
-	if _, _, err := dial(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
-		t.Fatalf("first hop should reject the wrong fingerprint: %v", err)
-	}
-	bad = req
-	bad.HostFingerprint = jumpFingerprint
-	if _, _, err := dial(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "fingerprint mismatch") {
-		t.Fatalf("second hop should reject the wrong fingerprint: %v", err)
-	}
-
-	silent, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer silent.Close()
-	go func() {
-		conn, err := silent.Accept()
-		if err == nil {
-			defer conn.Close()
-			_, _ = io.Copy(io.Discard, conn)
-		}
-	}()
-	req.SSHPort = silent.Addr().(*net.TCPAddr).Port
-	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
-	defer cancel()
-	if _, _, err := dial(ctx, req); err == nil || !strings.Contains(err.Error(), "handshake target") || ctx.Err() == nil {
-		t.Fatalf("second-hop SSH handshake should terminate with the task context: %v", err)
-	}
-
-}
-
-func TestUninstallAgentOverSSHAllowsNodeDeletion(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "uninstall.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	commands := make(chan string, 1)
-	addr, fingerprint := startMockSSHServer(t, &ssh.ServerConfig{
-		PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
-			return nil, nil
-		},
-	}, func(cmd string) string {
-		commands <- cmd
-		return ""
-	}, false)
-	host, _, _ := net.SplitHostPort(addr)
-	var port int
-	_, _ = fmt.Sscanf(addr, "127.0.0.1:%d", &port)
-	node, _, err := st.CreateNode(store.Node{ID: "test-node", SSHHost: host, SSHPort: port})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteNode(node.ID); err == nil {
-		t.Fatal("node must not be deleted before verified uninstall")
-	}
-	svc := New(st, hub.New())
-	task, err := svc.StartBootstrapNode(t.Context(), node.ID, protocol.BootstrapNodeRequest{
-		Operation: "uninstall", AuthMethod: "password", Password: "fixture", HostFingerprint: fingerprint,
-	}, &store.User{ID: "test-operator"}, "127.0.0.1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case cmd := <-commands:
-		for _, part := range []string{"systemctl stop", "systemctl disable", "/etc/alcorops-agent/agent.env", "/usr/local/bin/alcorops-agent"} {
-			if !strings.Contains(cmd, part) {
-				t.Fatalf("uninstall did not include %s", part)
-			}
-		}
-		if strings.Contains(cmd, "docker") || strings.Contains(cmd, "/data/ai") {
-			t.Fatal("uninstall touches model workloads")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("uninstall did not run on the SSH target")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		current, err := st.GetTask(task.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch current.Status {
-		case "failed":
-			t.Fatal(current.ErrorMsg)
-		case "succeeded":
-			if err := st.DeleteNode(node.ID); err != nil {
-				t.Fatal(err)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("uninstall did not complete")
 }
 
 func TestUninstallPreservesWorkloadsAndVerifiesNode(t *testing.T) {

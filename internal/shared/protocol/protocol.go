@@ -275,28 +275,8 @@ type UpdateAppSettingsResponse struct {
 }
 
 type BootstrapNodeRequest struct {
-	ResetConfig     bool   `json:"reset_config,omitempty"`
-	Operation       string `json:"operation,omitempty"` // install | upgrade | reinstall
-	HostFingerprint string `json:"host_fingerprint"`
-	JumpFingerprint string `json:"jump_fingerprint,omitempty"`
-	SSHHost         string `json:"ssh_host,omitempty"`
-	SSHPort         int    `json:"ssh_port,omitempty"`
-	SSHUser         string `json:"ssh_user,omitempty"`
-	AuthMethod      string `json:"auth_method"` // "key" | "password"
-	Password        string `json:"password,omitempty"`
-	JumpHost        string `json:"jump_host,omitempty"`
-	JumpPort        int    `json:"jump_port,omitempty"`
-	JumpUser        string `json:"jump_user,omitempty"`
-	DisableJump     bool   `json:"disable_jump,omitempty"`
-	JumpAuthMethod  string `json:"jump_auth_method,omitempty"` // "" | "same" | "key" | "password"
-	JumpPassword    string `json:"jump_password,omitempty"`
-	ServerWSURL     string `json:"server_ws_url"`
-	AgentToken      string `json:"agent_token,omitempty"`
-	RotateToken     bool   `json:"rotate_token,omitempty"`
-	AppsRoot        string `json:"apps_root,omitempty"`
-	ModelsRoot      string `json:"models_root,omitempty"`
-	BenchRoot       string `json:"bench_root,omitempty"`
-	UseSudo         bool   `json:"use_sudo,omitempty"`
+	Operation   string `json:"operation,omitempty"` // install | reinstall | uninstall
+	ServerWSURL string `json:"server_ws_url,omitempty"`
 }
 
 const (

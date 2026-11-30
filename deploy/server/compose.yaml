@@ -14,6 +14,7 @@ services:
       ALCOROPS_ADMIN_PASS: "${ALCOROPS_ADMIN_PASS}"
       ALCOROPS_SSH_KEY_FILE: "${ALCOROPS_SSH_KEY_FILE:-}"
       ALCOROPS_JUMP_SSH_KEY_FILE: "${ALCOROPS_JUMP_SSH_KEY_FILE:-}"
+      ALCOROPS_SECRET_KEY: "${ALCOROPS_SECRET_KEY:-}"
       TZ: "Asia/Shanghai"
     volumes:
       - ${ALCOROPS_DATA_DIR:-/data/alcorops/data}:/data

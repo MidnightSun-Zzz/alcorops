@@ -30,6 +30,9 @@ export interface Node {
   gpu_vram_mib: number
   agent_version: string
   agent_uninstalled?: boolean
+  ssh_verified?: boolean
+  has_password?: boolean
+  jump_has_password?: boolean
   apps_root: string
   bench_root: string
   models_root: string
@@ -388,31 +391,11 @@ export interface UpdateAppSettingsResponse {
   message: string
 }
 
-export type AgentSSHOperation = 'install' | 'upgrade' | 'reinstall' | 'uninstall'
+export type AgentSSHOperation = 'install' | 'reinstall' | 'uninstall'
 
 export interface BootstrapNodeRequest {
   operation: AgentSSHOperation
-  reset_config?: boolean
-  host_fingerprint: string
-  jump_fingerprint?: string
-  ssh_host?: string
-  ssh_port?: number
-  ssh_user?: string
-  auth_method: 'key' | 'password'
-  password?: string
-  jump_host?: string
-  jump_port?: number
-  jump_user?: string
-  disable_jump?: boolean
-  jump_auth_method?: 'same' | 'key' | 'password'
-  jump_password?: string
   server_ws_url?: string
-  agent_token?: string
-  rotate_token?: boolean
-  apps_root?: string
-  models_root?: string
-  bench_root?: string
-  use_sudo?: boolean
 }
 
 export interface BootstrapStep {

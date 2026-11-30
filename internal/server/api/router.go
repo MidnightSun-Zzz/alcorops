@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -122,7 +124,9 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 			adm.Delete("/nodes/{nodeID}", s.handleDeleteNode)
 			adm.Post("/nodes/{nodeID}/bootstrap", s.handleBootstrapNode)
 			adm.Post("/nodes/{nodeID}/upgrade", s.handleUpgradeNodeAgent)
+			adm.Post("/nodes/{nodeID}/agent-token", s.handleIssueAgentToken)
 			adm.Get("/system/agent-binary", s.handleDownloadAgentBinary)
+			adm.Get("/system/ssh-public-key", s.handleSSHPublicKey)
 		})
 	})
 
@@ -195,6 +199,7 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("agent connected: node=%s remote=%s", nodeID, r.RemoteAddr)
+	_ = s.Svc.Store.SetAgentUninstalled(nodeID, false)
 	if n, gerr := s.Svc.Store.GetNode(nodeID); gerr != nil || n.Status != "maintenance" {
 		_ = s.Svc.Store.SetNodeStatus(nodeID, "online")
 	}
@@ -432,17 +437,19 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"display_name"`
-		SSHHost     string `json:"ssh_host"`
-		SSHPort     int    `json:"ssh_port"`
-		SSHUser     string `json:"ssh_user"`
-		JumpHost    string `json:"jump_host"`
-		JumpPort    int    `json:"jump_port"`
-		JumpUser    string `json:"jump_user"`
-		AppsRoot    string `json:"apps_root"`
-		BenchRoot   string `json:"bench_root"`
-		ModelsRoot  string `json:"models_root"`
+		ID           string `json:"id"`
+		DisplayName  string `json:"display_name"`
+		SSHHost      string `json:"ssh_host"`
+		SSHPort      int    `json:"ssh_port"`
+		SSHUser      string `json:"ssh_user"`
+		JumpHost     string `json:"jump_host"`
+		JumpPort     int    `json:"jump_port"`
+		JumpUser     string `json:"jump_user"`
+		AppsRoot     string `json:"apps_root"`
+		BenchRoot    string `json:"bench_root"`
+		ModelsRoot   string `json:"models_root"`
+		Password     string `json:"password"`
+		JumpPassword string `json:"jump_password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -460,7 +467,7 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.SSHHost) == "" {
 		req.SSHHost = req.ID
 	}
-	node, rawToken, err := s.Svc.Store.CreateNode(store.Node{
+	node, rawToken, err := s.Svc.RegisterNode(r.Context(), store.Node{
 		ID:          req.ID,
 		DisplayName: req.DisplayName,
 		SSHHost:     req.SSHHost,
@@ -472,9 +479,9 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		AppsRoot:    req.AppsRoot,
 		BenchRoot:   req.BenchRoot,
 		ModelsRoot:  req.ModelsRoot,
-	})
+	}, req.Password, req.JumpPassword)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeNodeConnectionErr(w, err)
 		return
 	}
 	op := UserFromContext(r.Context())
@@ -507,7 +514,12 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		BenchRoot   *string `json:"bench_root"`
 		ModelsRoot  *string `json:"models_root"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var secrets struct {
+		Password     *string `json:"password"`
+		JumpPassword *string `json:"jump_password"`
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil || json.Unmarshal(body, &req) != nil || json.Unmarshal(body, &secrets) != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -515,7 +527,7 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "jump_port must be between 1 and 65535")
 		return
 	}
-	node, err := s.Svc.Store.PatchNodeMeta(nodeID, store.NodeMetaPatch{
+	node, err := s.Svc.UpdateNode(r.Context(), nodeID, store.NodeMetaPatch{
 		DisplayName: req.DisplayName,
 		SSHHost:     req.SSHHost,
 		SSHUser:     req.SSHUser,
@@ -527,9 +539,9 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		AppsRoot:    req.AppsRoot,
 		BenchRoot:   req.BenchRoot,
 		ModelsRoot:  req.ModelsRoot,
-	})
+	}, secrets.Password, secrets.JumpPassword)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeNodeConnectionErr(w, err)
 		return
 	}
 	if op := UserFromContext(r.Context()); op != nil {
@@ -545,6 +557,50 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, node)
+}
+
+func writeNodeConnectionErr(w http.ResponseWriter, err error) {
+	var connErr *service.ConnectionError
+	switch {
+	case errors.As(err, &connErr):
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, service.ErrNodeExists):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, sql.ErrNoRows):
+		writeErr(w, http.StatusNotFound, "node not found")
+	default:
+		writeErr(w, http.StatusBadRequest, err.Error())
+	}
+}
+
+func (s *Server) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	token, err := s.Svc.IssueManualAgentToken(nodeID)
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case service.IsAgentInstalledError(err):
+			status = http.StatusConflict
+		case errors.Is(err, sql.ErrNoRows):
+			status = http.StatusNotFound
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	op := UserFromContext(r.Context())
+	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
+		OperatorID:   op.ID,
+		OperatorName: op.Username,
+		Action:       "node.agent_token",
+		TargetType:   "node",
+		TargetID:     nodeID,
+		IPAddr:       clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, map[string]string{"agent_token": token})
+}
+
+func (s *Server) handleSSHPublicKey(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"public_key": s.Svc.ControlPublicKey()})
 }
 
 func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
@@ -770,13 +826,13 @@ func (s *Server) handleBootstrapNode(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid bootstrap request. Select a control plane SSH key or password")
+		writeErr(w, http.StatusBadRequest, "invalid bootstrap request")
 		return
 	}
 	task, err := s.Svc.StartBootstrapNode(r.Context(), nodeID, req, UserFromContext(r.Context()), clientIP(r))
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, store.ErrNodeAgentTaskRunning) {
+		if errors.Is(err, store.ErrNodeAgentTaskRunning) || service.IsAgentInstalledError(err) {
 			status = http.StatusConflict
 		}
 		writeErr(w, status, err.Error())
