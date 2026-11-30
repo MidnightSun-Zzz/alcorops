@@ -377,6 +377,20 @@ func (s *Service) RunInstanceAction(
 	return task, nil
 }
 
+// AppSecretEnvKeys returns the credential env keys declared by an app's last known manifest.
+func (s *Service) AppSecretEnvKeys(nodeID, appID string) []string {
+	snap, ok := s.Hub.Snapshot(nodeID)
+	if !ok {
+		return nil
+	}
+	for _, app := range snap.Apps {
+		if app.ID == appID {
+			return app.SecretEnvKeys()
+		}
+	}
+	return nil
+}
+
 func (s *Service) SyncNodeApps(ctx context.Context, nodeID string) {
 	syncCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

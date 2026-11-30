@@ -82,7 +82,8 @@ async function handleChangePassword() {
   }
   pwdBusy.value = true
   try {
-    await api.changePassword(pwdForm.oldPassword, pwdForm.newPassword)
+    const resp = await api.changePassword(pwdForm.oldPassword, pwdForm.newPassword)
+    if (resp.token) auth.replaceToken(resp.token)
     toast.push('success', '密码修改成功')
     pwdForm.oldPassword = ''
     pwdForm.newPassword = ''

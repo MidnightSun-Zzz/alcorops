@@ -164,7 +164,7 @@ function connectStream() {
   totalCases.value = props.run.total_cases || props.run.cases_spec?.length || 1
 
   if (!auth.token) return
-  streamSub = api.subscribeBenchmarkStream(props.run.id, auth.token, {
+  streamSub = api.subscribeBenchmarkStream(props.run.id, {
     onOpen: () => {
       sseConnected.value = true
     },

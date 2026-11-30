@@ -46,6 +46,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function replaceToken(next: string) {
+    token.value = next
+    api.setStoredToken(next)
+  }
+
   function clearSession() {
     token.value = ''
     user.value = null
@@ -67,6 +72,7 @@ export const useAuthStore = defineStore('auth', () => {
     isViewer,
     initAuth,
     login,
+    replaceToken,
     logout,
     clearSession,
   }

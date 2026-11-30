@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,9 +25,19 @@ func IsSensitiveKey(key string) bool {
 
 // MaskEnv returns a copy of env with non-empty sensitive values replaced by "***".
 func MaskEnv(env map[string]string) map[string]string {
+	return MaskEnvKeys(env, nil)
+}
+
+// MaskEnvFor masks like MaskEnv and also masks credential keys declared by the manifest.
+func MaskEnvFor(env map[string]string, sm *ServiceManifest) map[string]string {
+	return MaskEnvKeys(env, sm.SecretEnvKeys())
+}
+
+// MaskEnvKeys masks like MaskEnv and also masks the given extra keys.
+func MaskEnvKeys(env map[string]string, extra []string) map[string]string {
 	out := make(map[string]string, len(env))
 	for k, v := range env {
-		if IsSensitiveKey(k) && v != "" {
+		if v != "" && (IsSensitiveKey(k) || slices.Contains(extra, k)) {
 			out[k] = "***"
 		} else {
 			out[k] = v

@@ -149,7 +149,7 @@ function connect() {
     props.nodeId,
     props.appId,
     props.instanceId,
-    { tail: tail.value, follow: true, token: auth.token },
+    { tail: tail.value, follow: true },
     {
       onOpen: () => {
         streamStatus.value = 'live'

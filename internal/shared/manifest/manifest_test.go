@@ -113,3 +113,24 @@ containers:
 		t.Fatalf("unexpected container names: %#v", names)
 	}
 }
+
+func TestMaskEnvForMasksDeclaredCredentialKeys(t *testing.T) {
+	sm := &ServiceManifest{
+		API:     APISpec{APIKeyEnv: "MODEL_ACCESS"},
+		Network: NetworkSpec{HealthAuthEnv: "HEALTH_BEARER"},
+	}
+	masked := MaskEnvFor(map[string]string{
+		"MODEL_ACCESS":  "sk-live",
+		"HEALTH_BEARER": "probe",
+		"SVC_PORT":      "8000",
+	}, sm)
+	if masked["MODEL_ACCESS"] != "***" || masked["HEALTH_BEARER"] != "***" {
+		t.Fatalf("declared credential keys not masked: %v", masked)
+	}
+	if masked["SVC_PORT"] != "8000" {
+		t.Fatalf("unexpected masking: %v", masked)
+	}
+	if got := MaskEnvFor(map[string]string{"MODEL_ACCESS": "sk-live"}, nil)["MODEL_ACCESS"]; got != "sk-live" {
+		t.Fatalf("nil manifest should only mask by name, got %q", got)
+	}
+}

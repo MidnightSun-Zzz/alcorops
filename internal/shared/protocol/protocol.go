@@ -77,6 +77,26 @@ type AppSummary struct {
 	Instances        []InstanceSummary          `json:"instances"`
 }
 
+// SecretEnvKeys returns env keys the app manifest declares as credentials.
+func (a AppSummary) SecretEnvKeys() []string {
+	sm := manifest.ServiceManifest{API: a.API, Network: a.Network}
+	return sm.SecretEnvKeys()
+}
+
+// MaskAppsSecretEnv re-masks declared credential env values in place, covering agents
+// that only masked by key name.
+func MaskAppsSecretEnv(apps []AppSummary) {
+	for i := range apps {
+		keys := apps[i].SecretEnvKeys()
+		if len(keys) == 0 {
+			continue
+		}
+		for j := range apps[i].Instances {
+			apps[i].Instances[j].EnvMasked = manifest.MaskEnvKeys(apps[i].Instances[j].EnvMasked, keys)
+		}
+	}
+}
+
 type HeartbeatPayload struct {
 	NodeID         string           `json:"node_id"`
 	AgentVersion   string           `json:"agent_version"`

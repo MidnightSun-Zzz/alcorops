@@ -645,10 +645,15 @@ func TestPhase4BenchmarksRBACStreamCompareAndDesensitization(t *testing.T) {
 		t.Fatalf("operator POST start failed: status=%d run=%+v", oStart.StatusCode, created)
 	}
 
-	sseResp, err := http.Get(ts.URL + "/api/v1/benchmarks/" + created.ID + "/stream?token=" + viewTok)
+	queryTokResp, err := http.Get(ts.URL + "/api/v1/benchmarks/" + created.ID + "/stream?token=" + viewTok)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_ = queryTokResp.Body.Close()
+	if queryTokResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("query-string token must be rejected, got %d", queryTokResp.StatusCode)
+	}
+	sseResp := doReq(viewTok, http.MethodGet, "/api/v1/benchmarks/"+created.ID+"/stream", "")
 	sseBytes, _ := io.ReadAll(sseResp.Body)
 	_ = sseResp.Body.Close()
 	if !strings.Contains(string(sseBytes), "event: done") {
@@ -1052,9 +1057,30 @@ func TestSelfServiceChangePasswordAndLastAdminGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var pwdDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(respPwd.Body).Decode(&pwdDoc)
 	_ = respPwd.Body.Close()
-	if respPwd.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 changing own password as viewer (%s), got %d", viewerUser.ID, respPwd.StatusCode)
+	if respPwd.StatusCode != http.StatusOK || pwdDoc.Token == "" {
+		t.Fatalf("expected 200 with a new token changing own password as viewer (%s), got %d", viewerUser.ID, respPwd.StatusCode)
+	}
+
+	meStatus := func(tok string) int {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/auth/me", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := meStatus(viewerTok); code != http.StatusUnauthorized {
+		t.Fatalf("token issued before password change must be revoked, got %d", code)
+	}
+	if code := meStatus(pwdDoc.Token); code != http.StatusOK {
+		t.Fatalf("token returned by password change must work, got %d", code)
 	}
 
 	if oldCode, _ := loginAs("viewer1", "viewer-pass-1"); oldCode != http.StatusUnauthorized {
@@ -1062,6 +1088,28 @@ func TestSelfServiceChangePasswordAndLastAdminGuard(t *testing.T) {
 	}
 	if newCode, _ := loginAs("viewer1", "viewer-pass-2"); newCode != http.StatusOK {
 		t.Fatalf("expected new password login to succeed with 200, got %d", newCode)
+	}
+
+	// Admin reset revokes the viewer's current token too
+	reqReset, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/users/"+viewerUser.ID, strings.NewReader(`{"password":"viewer-pass-3"}`))
+	reqReset.Header.Set("Authorization", "Bearer "+adminTok)
+	reqReset.Header.Set("Content-Type", "application/json")
+	respReset, err := http.DefaultClient.Do(reqReset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respReset.Body.Close()
+	if respReset.StatusCode != http.StatusOK {
+		t.Fatalf("admin reset failed: %d", respReset.StatusCode)
+	}
+	if code := meStatus(pwdDoc.Token); code != http.StatusUnauthorized {
+		t.Fatalf("token must be revoked after admin reset, got %d", code)
+	}
+	if code := meStatus(adminTok); code != http.StatusOK {
+		t.Fatalf("admin token must stay valid, got %d", code)
+	}
+	if code, _ := loginAs("viewer1", "viewer-pass-3"); code != http.StatusOK {
+		t.Fatalf("login with reset password failed: %d", code)
 	}
 }
 

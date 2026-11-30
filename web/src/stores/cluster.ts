@@ -101,7 +101,7 @@ export const useClusterStore = defineStore('cluster', () => {
     if (!auth.token) return
     stopStream(false)
     sseState.value = 'connecting'
-    streamSub = api.subscribeOverview(auth.token, {
+    streamSub = api.subscribeOverview({
       onOpen: () => {
         sseState.value = 'live'
       },

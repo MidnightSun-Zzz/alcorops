@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -61,6 +63,20 @@ type ServiceManifest struct {
 	Lifecycle        LifecycleSpec     `yaml:"lifecycle" json:"lifecycle"`
 	ConfigurableEnvs []ConfigurableEnv `yaml:"configurable_envs" json:"configurable_envs"`
 	API              APISpec           `yaml:"api" json:"api"`
+}
+
+// SecretEnvKeys returns env keys the manifest declares as credentials.
+func (sm *ServiceManifest) SecretEnvKeys() []string {
+	if sm == nil {
+		return nil
+	}
+	var keys []string
+	for _, k := range []string{sm.API.APIKeyEnv, sm.Network.HealthAuthEnv} {
+		if k = strings.TrimSpace(k); k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 func ValidateAppID(id string) error {

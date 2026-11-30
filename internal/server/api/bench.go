@@ -77,6 +77,7 @@ func (s *Server) handleGetBenchmark(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStreamBenchmark(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Accel-Buffering", "no")
 	if err := s.Svc.StreamBenchmark(r.Context(), chi.URLParam(r, "runID"), w); err != nil {
 		writeServiceErr(w, http.StatusNotFound, err)
 	}

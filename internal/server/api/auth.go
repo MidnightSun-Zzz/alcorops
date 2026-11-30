@@ -20,6 +20,8 @@ type Claims struct {
 	UserID   string `json:"uid"`
 	Username string `json:"uname"`
 	Role     string `json:"role"`
+	// TokenVersion must match the user's current version; bumping it revokes older tokens.
+	TokenVersion int64 `json:"tv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -43,9 +45,10 @@ func NewAuthManager(secret string, ttl time.Duration, st *store.Store) *AuthMana
 func (a *AuthManager) IssueToken(u *store.User) (string, time.Time, error) {
 	exp := time.Now().Add(a.TTL)
 	claims := Claims{
-		UserID:   u.ID,
-		Username: u.Username,
-		Role:     u.Role,
+		UserID:       u.ID,
+		Username:     u.Username,
+		Role:         u.Role,
+		TokenVersion: u.TokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   u.ID,
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -79,9 +82,6 @@ func (a *AuthManager) Middleware(next http.Handler) http.Handler {
 		raw := ""
 		if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
 			raw = strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
-		} else if qtok := r.URL.Query().Get("token"); qtok != "" {
-			// Allow ?token= for browser EventSource (SSE) connections
-			raw = qtok
 		}
 		if raw == "" {
 			writeErr(w, http.StatusUnauthorized, "missing bearer token")
@@ -95,6 +95,10 @@ func (a *AuthManager) Middleware(next http.Handler) http.Handler {
 		u, err := a.Store.GetUserByID(claims.UserID)
 		if err != nil || u.Disabled {
 			writeErr(w, http.StatusUnauthorized, "user unavailable or disabled")
+			return
+		}
+		if claims.TokenVersion != u.TokenVersion {
+			writeErr(w, http.StatusUnauthorized, "invalid or expired token")
 			return
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, u)

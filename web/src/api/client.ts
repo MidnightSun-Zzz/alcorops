@@ -42,6 +42,7 @@ import type {
   User,
   UserRole,
 } from './types'
+import { SEAL_ERROR_CODE, SEALED_CONTENT_TYPE, sealBody, type SealChallenge } from './seal'
 
 const TOKEN_STORAGE_KEY = 'alcorops_jwt_token'
 
@@ -121,12 +122,28 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return parsed as T
 }
 
+// Sends a JSON body encrypted to the server's one-time key so credentials never appear in
+// DevTools payloads or proxy logs. Retries once if the challenge expired or the server restarted.
+export async function sealedFetch<T>(path: string, method: string, body: unknown, init: RequestInit = {}): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const ch = await apiFetch<SealChallenge>('/api/v1/seal/challenge', { method: 'POST' })
+    const headers = new Headers(init.headers)
+    headers.set('Content-Type', SEALED_CONTENT_TYPE)
+    try {
+      return await apiFetch<T>(path, { ...init, method, headers, body: sealBody(ch, method, path, body) })
+    } catch (err) {
+      const code = err instanceof ApiError && err.payload && typeof err.payload === 'object'
+        ? (err.payload as { code?: unknown }).code
+        : undefined
+      if (attempt === 0 && code === SEAL_ERROR_CODE) continue
+      throw err
+    }
+  }
+}
+
 // --- Auth ---
 export function login(username: string, password: string) {
-  return apiFetch<LoginResponse>('/api/v1/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  })
+  return sealedFetch<LoginResponse>('/api/v1/auth/login', 'POST', { username, password })
 }
 
 export function getMe() {
@@ -134,10 +151,7 @@ export function getMe() {
 }
 
 export function changePassword(oldPassword: string, newPassword: string) {
-  return apiFetch<{ ok: boolean }>('/api/v1/auth/password', {
-    method: 'POST',
-    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
-  })
+  return sealedFetch<{ ok: boolean; token: string; expires_at: string }>('/api/v1/auth/password', 'POST', { old_password: oldPassword, new_password: newPassword })
 }
 
 // --- Overview & Apps ---
@@ -169,24 +183,15 @@ export function listTemplates() {
 }
 
 export function preflightDeploy(nodeId: string, body: DeployAppRequest) {
-  return apiFetch<PreflightResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/preflight/deploy`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<PreflightResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/preflight/deploy`, 'POST', body)
 }
 
 export function deployApp(nodeId: string, body: DeployAppRequest) {
-  return apiFetch<ActionResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<ActionResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps`, 'POST', body)
 }
 
 export function deployAppAsync(nodeId: string, body: DeployAppRequest) {
-  return apiFetch<Task>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps?async=true`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<Task>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps?async=true`, 'POST', body)
 }
 
 export function updateAppSettings(nodeId: string, appId: string, body: UpdateAppSettingsRequest) {
@@ -224,13 +229,7 @@ export function preflightInstance(
   instId: string,
   body: InstancePreflightRequest,
 ) {
-  return apiFetch<PreflightResponse>(
-    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/preflight`,
-    {
-      method: 'POST',
-      body: JSON.stringify(body),
-    },
-  )
+  return sealedFetch<PreflightResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/preflight`, 'POST', body)
 }
 
 export function updateInstanceConfig(
@@ -239,23 +238,11 @@ export function updateInstanceConfig(
   instId: string,
   body: UpdateConfigRequest,
 ) {
-  return apiFetch<UpdateConfigResponse>(
-    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/config`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(body),
-    },
-  )
+  return sealedFetch<UpdateConfigResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/config`, 'PATCH', body)
 }
 
 export function createInstance(nodeId: string, appId: string, body: CreateInstanceRequest) {
-  return apiFetch<InstanceSummary>(
-    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances`,
-    {
-      method: 'POST',
-      body: JSON.stringify(body),
-    },
-  )
+  return sealedFetch<InstanceSummary>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances`, 'POST', body)
 }
 
 export function deleteInstance(nodeId: string, appId: string, instId: string) {
@@ -348,20 +335,14 @@ export function listUsers() {
 }
 
 export function createUser(body: { username: string; password: string; role: UserRole }) {
-  return apiFetch<User>('/api/v1/users', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<User>('/api/v1/users', 'POST', body)
 }
 
 export function updateUser(
   userId: string,
   body: { role?: UserRole; disabled?: boolean; password?: string },
 ) {
-  return apiFetch<User>(`/api/v1/users/${encodeURIComponent(userId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<User>(`/api/v1/users/${encodeURIComponent(userId)}`, 'PATCH', body)
 }
 
 export function listNodes() {
@@ -383,10 +364,7 @@ export function createNode(body: {
   bench_root?: string
   models_root?: string
 }) {
-  return apiFetch<{ node: Node }>('/api/v1/nodes', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<{ node: Node }>('/api/v1/nodes', 'POST', body)
 }
 
 export function updateNode(
@@ -407,10 +385,7 @@ export function updateNode(
     models_root?: string
   },
 ) {
-  return apiFetch<Node>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(body),
-  })
+  return sealedFetch<Node>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, 'PATCH', body)
 }
 
 export function deleteNode(nodeId: string) {
@@ -447,47 +422,134 @@ export interface StreamSubscription {
   close: () => void
 }
 
-export function subscribeOverview(
-  token: string,
-  handlers: {
-    onOverview: (ov: ClusterOverview) => void
-    onOpen?: () => void
-    onError?: () => void
-  },
-): StreamSubscription {
+interface EventStreamHandlers {
+  onOpen?: () => void
+  onEvent: (event: string, data: string) => void
+  onError?: () => void
+}
+
+// EventSource cannot send headers, so streams use fetch to keep the JWT out of URLs.
+// With retryMs set it reconnects like EventSource; otherwise the caller handles reconnects.
+function openEventStream(path: string, handlers: EventStreamHandlers, retryMs?: number): StreamSubscription {
   let closed = false
-  let es: EventSource | null = null
+  let ctrl: AbortController | null = null
+  let retryTimer: number | null = null
+
+  const scheduleRetry = () => {
+    if (closed || retryMs === undefined) return
+    retryTimer = window.setTimeout(run, retryMs)
+  }
+
+  const run = async () => {
+    retryTimer = null
+    if (closed) return
+    ctrl = new AbortController()
+    let fatal = false
+    try {
+      const headers = new Headers({ Accept: 'text/event-stream' })
+      const token = getStoredToken()
+      if (token) headers.set('Authorization', `Bearer ${token}`)
+      const resp = await fetch(path, { headers, signal: ctrl.signal, cache: 'no-store' })
+      if (!resp.ok || !resp.body) {
+        fatal = true
+        if (resp.status === 401 && unauthorizedHandler) unauthorizedHandler()
+        throw new Error(`stream failed (${resp.status})`)
+      }
+      if (closed) return
+      handlers.onOpen?.()
+      const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader()
+      let buf = ''
+      let event = ''
+      let data: string[] = []
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buf += value
+        let nl: number
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          let line = buf.slice(0, nl)
+          buf = buf.slice(nl + 1)
+          if (line.endsWith('\r')) line = line.slice(0, -1)
+          if (line === '') {
+            if (data.length && !closed) handlers.onEvent(event || 'message', data.join('\n'))
+            event = ''
+            data = []
+            continue
+          }
+          if (line.startsWith(':')) continue
+          const colon = line.indexOf(':')
+          const field = colon < 0 ? line : line.slice(0, colon)
+          let val = colon < 0 ? '' : line.slice(colon + 1)
+          if (val.startsWith(' ')) val = val.slice(1)
+          if (field === 'event') event = val
+          else if (field === 'data') data.push(val)
+        }
+      }
+      if (closed) return
+      handlers.onError?.()
+      scheduleRetry()
+    } catch {
+      if (closed) return
+      handlers.onError?.()
+      if (!fatal) scheduleRetry()
+    }
+  }
+
+  void run()
+
+  return {
+    close() {
+      closed = true
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      ctrl?.abort()
+    },
+  }
+}
+
+function parseEvent<T>(data: string): T | null {
+  try {
+    return JSON.parse(data) as T
+  } catch {
+    return null
+  }
+}
+
+export function subscribeOverview(handlers: {
+  onOverview: (ov: ClusterOverview) => void
+  onOpen?: () => void
+  onError?: () => void
+}): StreamSubscription {
+  let closed = false
+  let sub: StreamSubscription | null = null
   let retryTimer: number | null = null
   let attempt = 0
 
   const connect = () => {
+    retryTimer = null
     if (closed) return
-    const url = `/api/v1/stream/overview?token=${encodeURIComponent(token)}`
-    es = new EventSource(url)
-    es.onopen = () => {
-      attempt = 0
-      handlers.onOpen?.()
-    }
-    es.addEventListener('overview', (evt) => {
-      if (closed) return
-      try {
-        const data = JSON.parse((evt as MessageEvent).data) as ClusterOverview
-        handlers.onOverview(data)
-      } catch {
-        // ignore malformed heartbeat frame
-      }
+    sub = openEventStream('/api/v1/stream/overview', {
+      onOpen: () => {
+        attempt = 0
+        handlers.onOpen?.()
+      },
+      onEvent: (event, data) => {
+        if (closed || event !== 'overview') return
+        const ov = parseEvent<ClusterOverview>(data)
+        if (ov) handlers.onOverview(ov)
+      },
+      onError: () => {
+        if (closed) return
+        handlers.onError?.()
+        sub?.close()
+        sub = null
+        const delay = Math.min(12000, 1000 * Math.pow(1.5, attempt))
+        attempt += 1
+        retryTimer = window.setTimeout(connect, delay)
+      },
     })
-    es.onerror = () => {
-      if (closed) return
-      handlers.onError?.()
-      if (es) {
-        es.close()
-        es = null
-      }
-      const delay = Math.min(12000, 1000 * Math.pow(1.5, attempt))
-      attempt += 1
-      retryTimer = window.setTimeout(connect, delay)
-    }
   }
 
   connect()
@@ -499,10 +561,8 @@ export function subscribeOverview(
         window.clearTimeout(retryTimer)
         retryTimer = null
       }
-      if (es) {
-        es.close()
-        es = null
-      }
+      sub?.close()
+      sub = null
     },
   }
 }
@@ -511,7 +571,7 @@ export function subscribeInstanceLogs(
   nodeId: string,
   appId: string,
   instId: string,
-  opts: { tail?: number; follow?: boolean; token: string },
+  opts: { tail?: number; follow?: boolean },
   handlers: {
     onLog: (evt: LogEvent) => void
     onOpen?: () => void
@@ -521,31 +581,21 @@ export function subscribeInstanceLogs(
   const qs = new URLSearchParams({
     tail: String(opts.tail ?? 200),
     follow: opts.follow === false ? 'false' : 'true',
-    token: opts.token,
   })
   const url = `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/logs?${qs.toString()}`
-  const es = new EventSource(url)
-
-  es.onopen = () => {
-    handlers.onOpen?.()
-  }
-  es.addEventListener('log', (evt) => {
-    try {
-      const data = JSON.parse((evt as MessageEvent).data) as LogEvent
-      handlers.onLog(data)
-    } catch {
-      // ignore malformed log event
-    }
-  })
-  es.onerror = () => {
-    handlers.onError?.()
-  }
-
-  return {
-    close() {
-      es.close()
+  return openEventStream(
+    url,
+    {
+      onOpen: handlers.onOpen,
+      onEvent: (event, data) => {
+        if (event !== 'log') return
+        const evt = parseEvent<LogEvent>(data)
+        if (evt) handlers.onLog(evt)
+      },
+      onError: handlers.onError,
     },
-  }
+    3000,
+  )
 }
 
 // --- Phase 4: EvalScope Benchmark ---
@@ -586,7 +636,6 @@ export function compareBenchmarks(ids: string[]) {
 
 export function subscribeBenchmarkStream(
   runId: string,
-  token: string,
   handlers: {
     onStatus?: (evt: BenchStatusEvent) => void
     onLog?: (evt: BenchLogEvent) => void
@@ -597,63 +646,56 @@ export function subscribeBenchmarkStream(
     onError?: () => void
   },
 ): StreamSubscription {
-  const url = `/api/v1/benchmarks/${encodeURIComponent(runId)}/stream?token=${encodeURIComponent(token)}`
-  const es = new EventSource(url)
   let closed = false
-
-  es.onopen = () => {
-    if (!closed) handlers.onOpen?.()
-  }
-  es.addEventListener('status', (evt) => {
-    if (closed) return
-    try {
-      handlers.onStatus?.(JSON.parse((evt as MessageEvent).data) as BenchStatusEvent)
-    } catch {
-      // ignore malformed frame
-    }
-  })
-  es.addEventListener('log', (evt) => {
-    if (closed) return
-    try {
-      handlers.onLog?.(JSON.parse((evt as MessageEvent).data) as BenchLogEvent)
-    } catch {
-      // ignore malformed frame
-    }
-  })
-  es.addEventListener('hardware', (evt) => {
-    if (closed) return
-    try {
-      handlers.onHardware?.(JSON.parse((evt as MessageEvent).data) as BenchHardwareEvent)
-    } catch {
-      // ignore malformed frame
-    }
-  })
-  es.addEventListener('case_done', (evt) => {
-    if (closed) return
-    try {
-      handlers.onCaseDone?.(JSON.parse((evt as MessageEvent).data) as BenchCaseDoneEvent)
-    } catch {
-      // ignore malformed frame
-    }
-  })
-  es.addEventListener('done', (evt) => {
-    if (closed) return
-    closed = true
-    try {
-      handlers.onDone?.(JSON.parse((evt as MessageEvent).data) as BenchDoneEvent)
-    } catch {
-      // ignore malformed frame
-    }
-    es.close()
-  })
-  es.onerror = () => {
-    if (!closed) handlers.onError?.()
-  }
+  const sub = openEventStream(
+    `/api/v1/benchmarks/${encodeURIComponent(runId)}/stream`,
+    {
+      onOpen: () => {
+        if (!closed) handlers.onOpen?.()
+      },
+      onEvent: (event, data) => {
+        if (closed) return
+        switch (event) {
+          case 'status': {
+            const evt = parseEvent<BenchStatusEvent>(data)
+            if (evt) handlers.onStatus?.(evt)
+            break
+          }
+          case 'log': {
+            const evt = parseEvent<BenchLogEvent>(data)
+            if (evt) handlers.onLog?.(evt)
+            break
+          }
+          case 'hardware': {
+            const evt = parseEvent<BenchHardwareEvent>(data)
+            if (evt) handlers.onHardware?.(evt)
+            break
+          }
+          case 'case_done': {
+            const evt = parseEvent<BenchCaseDoneEvent>(data)
+            if (evt) handlers.onCaseDone?.(evt)
+            break
+          }
+          case 'done': {
+            closed = true
+            const evt = parseEvent<BenchDoneEvent>(data)
+            if (evt) handlers.onDone?.(evt)
+            sub.close()
+            break
+          }
+        }
+      },
+      onError: () => {
+        if (!closed) handlers.onError?.()
+      },
+    },
+    3000,
+  )
 
   return {
     close() {
       closed = true
-      es.close()
+      sub.close()
     },
   }
 }

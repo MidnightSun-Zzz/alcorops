@@ -70,6 +70,7 @@ func (h *Hub) Attach(nodeID string, sess *yamux.Session, onHeartbeat func(protoc
 			return
 		}
 		hb.NodeID = nodeID
+		protocol.MaskAppsSecretEnv(hb.Apps)
 		h.mu.Lock()
 		if h.conns[nodeID] != entry {
 			h.mu.Unlock()
@@ -153,6 +154,7 @@ func (h *Hub) AllSnapshots() map[string]protocol.HeartbeatPayload {
 }
 
 func (h *Hub) UpdateSnapshotApps(nodeID string, apps []protocol.AppSummary) {
+	protocol.MaskAppsSecretEnv(apps)
 	h.mu.Lock()
 	snap, ok := h.snapshots[nodeID]
 	if ok {

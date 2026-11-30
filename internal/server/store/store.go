@@ -28,6 +28,7 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	Role         string    `json:"role"`
 	Disabled     bool      `json:"disabled"`
+	TokenVersion int64     `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -249,6 +250,10 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
 	}
+	if err := ensureUserColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply user column migrations: %w", err)
+	}
 	if err := ensureNodeColumns(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply node column migrations: %w", err)
@@ -258,6 +263,19 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("apply bench column migrations: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+func ensureUserColumns(db *sql.DB) error {
+	existing, err := tableColumns(db, "users")
+	if err != nil {
+		return err
+	}
+	if !existing["token_version"] {
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureNodeColumns(db *sql.DB) error {
@@ -352,17 +370,17 @@ func (s *Store) CreateUser(username, password, role string) (*User, error) {
 }
 
 func (s *Store) GetUserByUsername(username string) (*User, error) {
-	row := s.db.QueryRow(`SELECT id, username, password_hash, role, disabled, created_at, updated_at FROM users WHERE username = ?`, username)
+	row := s.db.QueryRow(`SELECT id, username, password_hash, role, disabled, token_version, created_at, updated_at FROM users WHERE username = ?`, username)
 	return scanUser(row)
 }
 
 func (s *Store) GetUserByID(id string) (*User, error) {
-	row := s.db.QueryRow(`SELECT id, username, password_hash, role, disabled, created_at, updated_at FROM users WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, username, password_hash, role, disabled, token_version, created_at, updated_at FROM users WHERE id = ?`, id)
 	return scanUser(row)
 }
 
 func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.db.Query(`SELECT id, username, password_hash, role, disabled, created_at, updated_at FROM users ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, username, password_hash, role, disabled, token_version, created_at, updated_at FROM users ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +403,7 @@ func (s *Store) UpdateUser(id string, role *string, disabled *bool, newPassword 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRow(`SELECT id, username, password_hash, role, disabled, created_at, updated_at FROM users WHERE id = ?`, id)
+	row := tx.QueryRow(`SELECT id, username, password_hash, role, disabled, token_version, created_at, updated_at FROM users WHERE id = ?`, id)
 	u, err := scanUser(row)
 	if err != nil {
 		return nil, err
@@ -410,9 +428,11 @@ func (s *Store) UpdateUser(id string, role *string, disabled *bool, newPassword 
 		}
 	}
 
+	revoke := nextRole != u.Role || nextDisabled != u.Disabled
 	u.Role = nextRole
 	u.Disabled = nextDisabled
 	if newPassword != nil && *newPassword != "" {
+		revoke = true
 		if len(*newPassword) < 6 {
 			return nil, fmt.Errorf("password must be >= 6 chars")
 		}
@@ -427,8 +447,8 @@ func (s *Store) UpdateUser(id string, role *string, disabled *bool, newPassword 
 		disInt = 1
 	}
 	if _, err := tx.Exec(
-		`UPDATE users SET role=?, disabled=?, password_hash=?, updated_at=? WHERE id=?`,
-		u.Role, disInt, u.PasswordHash, time.Now().UTC(), id,
+		`UPDATE users SET role=?, disabled=?, password_hash=?, token_version=token_version+?, updated_at=? WHERE id=?`,
+		u.Role, disInt, u.PasswordHash, boolInt(revoke), time.Now().UTC(), id,
 	); err != nil {
 		return nil, err
 	}
@@ -454,7 +474,7 @@ func (s *Store) ChangePassword(userID, oldPassword, newPassword string) error {
 		return err
 	}
 	_, err = s.db.Exec(
-		`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`,
 		string(hash), time.Now().UTC(), userID,
 	)
 	return err
@@ -471,7 +491,7 @@ type scanner interface {
 func scanUser(sc scanner) (*User, error) {
 	var u User
 	var dis int
-	if err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &dis, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &dis, &u.TokenVersion, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		return nil, err
 	}
 	u.Disabled = dis != 0
@@ -919,4 +939,11 @@ func (s *Store) ListAuditLogs(limit int) ([]AuditLog, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

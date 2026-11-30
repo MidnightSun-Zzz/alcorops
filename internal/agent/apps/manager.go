@@ -341,7 +341,7 @@ func (m *Manager) discoverApps(containers map[string]types.ContainerJSON) ([]pro
 				Drift:      drifts,
 				Note:       note,
 				Containers: cStates,
-				EnvMasked:  manifest.MaskEnv(inst.Env),
+				EnvMasked:  manifest.MaskEnvFor(inst.Env, inst.Manifest),
 			})
 		}
 		apps = append(apps, protocol.AppSummary{
@@ -1043,7 +1043,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, appID, instID string, req pr
 		}
 	}
 
-	prevEnvMasked := manifest.MaskEnv(inst.Env)
+	prevEnvMasked := manifest.MaskEnvFor(inst.Env, inst.Manifest)
 	var snapTag string
 	if req.Snapshot {
 		tag, err := m.SaveRevision(inst.AppDir, inst.Version())
@@ -1061,7 +1061,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, appID, instID string, req pr
 	resp := protocol.UpdateConfigResponse{
 		OK:          true,
 		Applied:     false,
-		EnvMasked:   manifest.MaskEnv(updatedEnv),
+		EnvMasked:   manifest.MaskEnvFor(updatedEnv, inst.Manifest),
 		SnapshotTag: snapTag,
 		Message:     fmt.Sprintf("saved config for %s (pending recreate)", inst.Ref()),
 	}
@@ -1163,7 +1163,7 @@ func (m *Manager) CreateInstance(ctx context.Context, appID string, req protocol
 		Health:     "-",
 		Uptime:     "-",
 		Drift:      []string{},
-		EnvMasked:  manifest.MaskEnv(envMap),
+		EnvMasked:  manifest.MaskEnvFor(envMap, sm),
 	}, nil
 }
 
@@ -1278,6 +1278,7 @@ func (m *Manager) ListRevisions(appID string) ([]protocol.RevisionInfo, error) {
 		}
 		return nil, err
 	}
+	appManifest, _ := manifest.LoadServiceYAML(filepath.Join(m.AppsRoot, appID, "service.yaml"))
 	out := make([]protocol.RevisionInfo, 0, len(entries))
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
@@ -1290,13 +1291,17 @@ func (m *Manager) ListRevisions(appID string) ([]protocol.RevisionInfo, error) {
 		}
 		revDir := filepath.Join(revRoot, e.Name())
 		envMap, _ := manifest.LoadEnvFile(filepath.Join(revDir, "instances", "1.env"))
+		revManifest, _ := manifest.LoadServiceYAML(filepath.Join(revDir, "service.yaml"))
+		if revManifest == nil {
+			revManifest = appManifest
+		}
 		composeBytes, _ := os.ReadFile(filepath.Join(revDir, "compose.yaml"))
 		ver := envMap["SVC_VERSION"]
 		out = append(out, protocol.RevisionInfo{
 			Tag:         e.Name(),
 			Version:     ver,
 			CreatedAt:   createdAt,
-			EnvMasked:   manifest.MaskEnv(envMap),
+			EnvMasked:   manifest.MaskEnvFor(envMap, revManifest),
 			ComposeYAML: string(composeBytes),
 		})
 	}
@@ -1722,7 +1727,7 @@ func (m *Manager) DeployApp(ctx context.Context, req protocol.DeployAppRequest) 
 			return protocol.ActionResponse{}, err
 		}
 		if i == 0 {
-			_ = manifest.UpdateEnvFile(filepath.Join(appDir, ".env.example"), manifest.MaskEnv(envMap))
+			_ = manifest.UpdateEnvFile(filepath.Join(appDir, ".env.example"), manifest.MaskEnvFor(envMap, sm))
 			_ = os.Chmod(filepath.Join(appDir, ".env.example"), 0o644)
 		}
 		instIDs = append(instIDs, instID)

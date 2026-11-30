@@ -64,16 +64,27 @@ func main() {
 		initPass = tok[:16]
 		generatedPass = true
 	}
+	var passFile *initialPasswordFile
+	if generatedPass {
+		passFile, err = stageInitialPassword(filepath.Dir(*dbPath), initPass)
+		if err != nil {
+			log.Fatalf("stage initial admin password: %v", err)
+		}
+	}
 	created, err := st.EnsureAdminUser(*adminUser, initPass)
 	if err != nil {
+		passFile.discard()
 		log.Fatalf("bootstrap admin user: %v", err)
 	}
-	if created {
-		if generatedPass {
-			log.Printf("Bootstrapped initial admin user %q with generated password: %s (please change immediately)", *adminUser, initPass)
-		} else {
-			log.Printf("Bootstrapped initial admin user %q from ALCOROPS_ADMIN_PASS", *adminUser)
+	if !created {
+		passFile.discard()
+	} else if generatedPass {
+		if err := passFile.commit(); err != nil {
+			log.Fatalf("save initial admin password: %v", err)
 		}
+		log.Printf("Bootstrapped initial admin user %q; generated password saved to %s (owner-only; change it after first login, then delete the file)", *adminUser, passFile.path)
+	} else {
+		log.Printf("Bootstrapped initial admin user %q from ALCOROPS_ADMIN_PASS", *adminUser)
 	}
 
 	h := hub.New()

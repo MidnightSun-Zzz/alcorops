@@ -11,6 +11,9 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.2.5",
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "echarts": "^6.1.0",
     "lucide-vue-next": "^0.487.0",
     "pinia": "^3.0.1",

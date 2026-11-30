@@ -34,13 +34,19 @@ import (
 type Server struct {
 	Svc  *service.Service
 	Auth *AuthManager
+	Seal *Sealer
 }
 
 func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
-	s := &Server{Svc: svc, Auth: auth}
+	sealer, err := NewSealer()
+	if err != nil {
+		panic(fmt.Sprintf("init request sealer: %v", err))
+	}
+	s := &Server{Svc: svc, Auth: auth, Seal: sealer}
 	r := chi.NewRouter()
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Use(sealer.Middleware)
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -53,6 +59,7 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 	r.Get("/api/v1/agent/connect", s.handleAgentConnect)
 
 	// Public auth & skill download endpoints
+	r.Post("/api/v1/seal/challenge", sealer.handleChallenge)
 	r.Post("/api/v1/auth/login", s.handleLogin)
 	r.Get("/api/v1/skills/alcorops-model-deploy.zip", s.handleDownloadSkillZip)
 	r.Head("/api/v1/skills/alcorops-model-deploy.zip", s.handleDownloadSkillZip)
@@ -289,7 +296,21 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		TargetID:     op.ID,
 		IPAddr:       clientIP(r),
 	})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	u, err := s.Svc.Store.GetUserByID(op.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tok, exp, err := s.Auth.IssueToken(u)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to sign token")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"token":      tok,
+		"expires_at": exp.UTC(),
+	})
 }
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -377,6 +398,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOverviewStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	flusher, ok := w.(http.Flusher)
@@ -673,6 +695,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			list[i].NodeID = q.Get("node")
 		}
+		protocol.MaskAppsSecretEnv(list)
 		writeJSON(w, http.StatusOK, list)
 		return
 	}
@@ -893,8 +916,13 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	secretKeys := s.Svc.AppSecretEnvKeys(nodeID, appID)
+	resp.EnvMasked = manifest.MaskEnvKeys(resp.EnvMasked, secretKeys)
+	if resp.SnapshotEnvMasked != nil {
+		resp.SnapshotEnvMasked = manifest.MaskEnvKeys(resp.SnapshotEnvMasked, secretKeys)
+	}
 	op := UserFromContext(r.Context())
-	maskedDetail, _ := json.Marshal(manifest.MaskEnv(req.Updates))
+	maskedDetail, _ := json.Marshal(manifest.MaskEnvKeys(req.Updates, secretKeys))
 	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
 		OperatorID:   op.ID,
 		OperatorName: op.Username,
@@ -942,6 +970,7 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	resp.EnvMasked = manifest.MaskEnvKeys(resp.EnvMasked, s.Svc.AppSecretEnvKeys(nodeID, appID))
 	op := UserFromContext(r.Context())
 	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
 		OperatorID:   op.ID,
@@ -983,6 +1012,7 @@ func (s *Server) handleInstanceLogs(w http.ResponseWriter, r *http.Request) {
 	instID := chi.URLParam(r, "instID")
 	tail := r.URL.Query().Get("tail")
 	follow := r.URL.Query().Get("follow") != "false"
+	w.Header().Set("X-Accel-Buffering", "no")
 	if err := s.Svc.StreamInstanceLogs(r.Context(), nodeID, appID, instID, tail, follow, w); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 	}
@@ -996,6 +1026,12 @@ func (s *Server) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 	if err := s.Svc.ProxyJSON(r.Context(), nodeID, http.MethodGet, agentPath, nil, &list); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	secretKeys := s.Svc.AppSecretEnvKeys(nodeID, appID)
+	for i := range list {
+		if list[i].EnvMasked != nil {
+			list[i].EnvMasked = manifest.MaskEnvKeys(list[i].EnvMasked, secretKeys)
+		}
 	}
 	writeJSON(w, http.StatusOK, list)
 }
