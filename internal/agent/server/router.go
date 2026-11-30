@@ -14,6 +14,11 @@ import (
 )
 
 func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
+	return NewRouterWithUpgrader(mgr, benchRunner, nil)
+}
+
+// NewRouterWithUpgrader mounts the agent HTTP routes using the supplied SelfUpgrader.
+func NewRouterWithUpgrader(mgr *apps.Manager, benchRunner *bench.Runner, upgrader *SelfUpgrader) http.Handler {
 	r := chi.NewRouter()
 
 	r.Get("/agent/v1/health", func(w http.ResponseWriter, r *http.Request) {
@@ -22,6 +27,11 @@ func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
 			"version": version.Version,
 		})
 	})
+
+	if upgrader != nil {
+		r.Post("/agent/v1/self-upgrade", upgrader.HandleSelfUpgrade)
+		r.Post("/agent/v1/self-upgrade/commit", upgrader.HandleUpgradeCommit)
+	}
 
 	r.Get("/agent/v1/hardware", func(w http.ResponseWriter, r *http.Request) {
 		snap, err := mgr.HardwareWithOwners(r.Context())

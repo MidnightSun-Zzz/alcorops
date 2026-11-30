@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -40,7 +43,13 @@ func main() {
 	modelsRoot := flag.String("models-root", envOr("ALCOROPS_MODELS_ROOT", "/data/ai/models"), "Model weights root directory")
 	benchRoot := flag.String("bench-root", envOr("ALCOROPS_BENCH_ROOT", "/data/ai/bench"), "EvalScope benchmark root directory")
 	hbInterval := flag.Duration("heartbeat-interval", 5*time.Second, "Heartbeat interval")
+	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version.Version)
+		return
+	}
 
 	if *token == "" {
 		log.Fatal("agent token is required (--token or ALCOROPS_AGENT_TOKEN)")
@@ -55,7 +64,15 @@ func main() {
 	prober := accel.AutoDetect()
 	mgr := apps.NewManager(*appsRoot, *modelsRoot, dockerCli, prober)
 	benchRunner := bench.NewRunner(*benchRoot, mgr)
-	router := agentserver.NewRouter(mgr, benchRunner)
+	var upgrader *agentserver.SelfUpgrader
+	if endpoint, err := url.Parse(*serverURL); err == nil && endpoint.Scheme == "wss" && agentserver.SupportsManagedUpgrade() {
+		upgrader = agentserver.NewSelfUpgrader()
+	}
+	router := agentserver.NewRouterWithUpgrader(mgr, benchRunner, upgrader)
+	upgradeID := ""
+	if upgrader != nil {
+		upgradeID = upgrader.StartupUpgradeID()
+	}
 
 	log.Printf("alcorops-agent %s starting (node_id=%s, accel=%s, apps=%s, server=%s)",
 		version.Version, *nodeID, prober.Type(), *appsRoot, *serverURL)
@@ -69,7 +86,7 @@ func main() {
 			log.Println("alcorops-agent shutting down")
 			return
 		}
-		err := runSession(ctx, *serverURL, *nodeID, *token, *benchRoot, *hbInterval, mgr, router)
+		err := runSession(ctx, *serverURL, *nodeID, *token, *benchRoot, *hbInterval, mgr, router, upgrader != nil, upgradeID)
 		if ctx.Err() != nil {
 			log.Println("alcorops-agent stopped")
 			return
@@ -95,6 +112,7 @@ func runSession(
 	hbInterval time.Duration,
 	mgr *apps.Manager,
 	router http.Handler,
+	canUpgrade bool, upgradeID string,
 ) error {
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token)
@@ -132,7 +150,7 @@ func runSession(
 	// Periodic heartbeat loop back to control plane over the same yamux session
 	hbClient := tunnel.NewHTTPClient(sess, 10*time.Second)
 	go func() {
-		sendHeartbeat(sessCtx, hbClient, nodeID, benchRoot, mgr)
+		sendHeartbeat(sessCtx, hbClient, nodeID, benchRoot, mgr, canUpgrade, upgradeID)
 		ticker := time.NewTicker(hbInterval)
 		defer ticker.Stop()
 		for {
@@ -140,7 +158,7 @@ func runSession(
 			case <-sessCtx.Done():
 				return
 			case <-ticker.C:
-				sendHeartbeat(sessCtx, hbClient, nodeID, benchRoot, mgr)
+				sendHeartbeat(sessCtx, hbClient, nodeID, benchRoot, mgr, canUpgrade, upgradeID)
 			}
 		}
 	}()
@@ -149,7 +167,7 @@ func runSession(
 	return httpSrv.Serve(sess)
 }
 
-func sendHeartbeat(ctx context.Context, cli *http.Client, nodeID, benchRoot string, mgr *apps.Manager) {
+func sendHeartbeat(ctx context.Context, cli *http.Client, nodeID, benchRoot string, mgr *apps.Manager, canUpgrade bool, upgradeID string) {
 	hbCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
@@ -166,15 +184,19 @@ func sendHeartbeat(ctx context.Context, cli *http.Client, nodeID, benchRoot stri
 	}
 
 	payload := protocol.HeartbeatPayload{
-		NodeID:       nodeID,
-		AgentVersion: version.Version,
-		Hostname:     host,
-		AppsRoot:     mgr.AppsRoot,
-		ModelsRoot:   mgr.ModelsRoot,
-		BenchRoot:    benchRoot,
-		Timestamp:    time.Now().UTC(),
-		Hardware:     hw,
-		Apps:         appList,
+		NodeID:         nodeID,
+		AgentVersion:   version.Version,
+		AgentBuildTime: version.BuildTime,
+		TunnelUpgrade:  canUpgrade,
+		UpgradeID:      upgradeID,
+		Arch:           runtime.GOARCH,
+		Hostname:       host,
+		AppsRoot:       mgr.AppsRoot,
+		ModelsRoot:     mgr.ModelsRoot,
+		BenchRoot:      benchRoot,
+		Timestamp:      time.Now().UTC(),
+		Hardware:       hw,
+		Apps:           appList,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

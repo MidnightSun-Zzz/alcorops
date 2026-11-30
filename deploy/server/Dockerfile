@@ -31,7 +31,10 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -
     -o /out/alcorops-agent-linux-amd64 ./cmd/agent && \
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
     -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \
-    -o /out/alcorops-agent-linux-arm64 ./cmd/agent
+    -o /out/alcorops-agent-linux-arm64 ./cmd/agent && \
+    for arch in amd64 arm64; do \
+      printf '%s\n%s\n' "${APP_VERSION}" "${BUILD_TIME}" > "/out/alcorops-agent-linux-${arch}.version"; \
+    done
 
 FROM alpine:3.21
 ARG TARGETARCH
@@ -41,6 +44,7 @@ WORKDIR /app
 COPY --from=go-builder /out/alcorops-server /usr/local/bin/alcorops-server
 COPY --from=go-builder /out/alcorops-agent-linux-amd64 /usr/local/share/alcorops/alcorops-agent-linux-amd64
 COPY --from=go-builder /out/alcorops-agent-linux-arm64 /usr/local/share/alcorops/alcorops-agent-linux-arm64
+COPY --from=go-builder /out/alcorops-agent-linux-*.version /usr/local/share/alcorops/
 RUN ln -sf "/usr/local/share/alcorops/alcorops-agent-linux-${TARGETARCH:-amd64}" /usr/local/share/alcorops/alcorops-agent && \
     mkdir -p /data
 

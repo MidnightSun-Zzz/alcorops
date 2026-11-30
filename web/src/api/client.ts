@@ -374,6 +374,9 @@ export function createNode(body: {
   ssh_host: string
   ssh_port?: number
   ssh_user?: string
+  jump_host?: string
+  jump_port?: number
+  jump_user?: string
   apps_root?: string
   bench_root?: string
   models_root?: string
@@ -391,6 +394,9 @@ export function updateNode(
     ssh_host?: string
     ssh_port?: number
     ssh_user?: string
+    jump_host?: string
+    jump_port?: number
+    jump_user?: string
     status?: string
     apps_root?: string
     bench_root?: string
@@ -403,9 +409,8 @@ export function updateNode(
   })
 }
 
-export function deleteNode(nodeId: string, force = false) {
-  const qs = force ? '?force=true' : ''
-  return apiFetch<{ ok: boolean }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}${qs}`, {
+export function deleteNode(nodeId: string) {
+  return apiFetch<{ ok: boolean }>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
     method: 'DELETE',
   })
 }
@@ -414,6 +419,12 @@ export function bootstrapNode(nodeId: string, body: BootstrapNodeRequest) {
   return apiFetch<BootstrapResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/bootstrap`, {
     method: 'POST',
     body: JSON.stringify(body),
+  })
+}
+
+export function upgradeNodeAgent(nodeId: string) {
+  return apiFetch<BootstrapResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/upgrade`, {
+    method: 'POST',
   })
 }
 

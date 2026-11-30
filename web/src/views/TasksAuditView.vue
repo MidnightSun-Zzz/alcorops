@@ -93,7 +93,7 @@ function parseAppTaskProgress(t: Task): AppTaskProgress | null {
 }
 
 function parseBootstrapSteps(t: Task): BootstrapStep[] | null {
-  if (t.action !== 'bootstrap' || !t.result_json || t.result_json === '{}') return null
+  if (!['bootstrap', 'agent_upgrade', 'agent_reinstall', 'agent_uninstall'].includes(t.action) || !t.result_json || t.result_json === '{}') return null
   try {
     const parsed = JSON.parse(t.result_json) as { steps?: BootstrapStep[] }
     return Array.isArray(parsed.steps) ? parsed.steps : null
@@ -293,6 +293,9 @@ onBeforeUnmount(() => {
           <option value="restart">restart（重启）</option>
           <option value="recreate">recreate（重建）</option>
           <option value="bootstrap">bootstrap（装机）</option>
+          <option value="agent_upgrade">升级 Agent</option>
+          <option value="agent_reinstall">重装 Agent</option>
+          <option value="agent_uninstall">卸载 Agent</option>
         </select>
         <select
           v-model="taskStatusFilter"

@@ -3,11 +3,14 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -693,7 +696,7 @@ func TestPhase4BenchmarksRBACStreamCompareAndDesensitization(t *testing.T) {
 	}
 }
 
-func TestNodeEditAndForceDeleteOnlineNode(t *testing.T) {
+func TestNodeEditAndDeleteRequiresVerifiedUninstall(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "nodes.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -786,17 +789,31 @@ func TestNodeEditAndForceDeleteOnlineNode(t *testing.T) {
 		t.Fatalf("expected 409 deleting online node without force, got %d", delNoForce.StatusCode)
 	}
 
-	// 3. Delete with ?force=true -> disconnects and deletes cleanly (200)
 	delForce := doReq(http.MethodDelete, "/api/v1/nodes/gpu-node-01?force=true", "")
 	_ = delForce.Body.Close()
-	if delForce.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 force deleting online node, got %d", delForce.StatusCode)
+	if delForce.StatusCode != http.StatusConflict || !h.IsOnline("gpu-node-01") {
+		t.Fatalf("force must not bypass uninstall, got %d", delForce.StatusCode)
 	}
-	if h.IsOnline("gpu-node-01") {
-		t.Fatal("expected node disconnected from hub after force delete")
+	_ = agentSess.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && h.IsOnline("gpu-node-01") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	delOffline := doReq(http.MethodDelete, "/api/v1/nodes/gpu-node-01", "")
+	_ = delOffline.Body.Close()
+	if delOffline.StatusCode != http.StatusConflict {
+		t.Fatalf("offline must not bypass uninstall, got %d", delOffline.StatusCode)
+	}
+	if err := st.SetAgentUninstalled("gpu-node-01", true); err != nil {
+		t.Fatal(err)
+	}
+	deleted := doReq(http.MethodDelete, "/api/v1/nodes/gpu-node-01", "")
+	_ = deleted.Body.Close()
+	if deleted.StatusCode != http.StatusOK {
+		t.Fatalf("expected verified uninstall to allow deletion, got %d", deleted.StatusCode)
 	}
 	if _, err := st.GetNode("gpu-node-01"); err == nil {
-		t.Fatal("expected node removed from store after force delete")
+		t.Fatal("expected node removed from store")
 	}
 }
 
@@ -1450,5 +1467,230 @@ func TestArchiveAndRestoreProxyRoutes(t *testing.T) {
 	}
 	if !hasArchive || !hasRestore {
 		t.Fatalf("missing audit logs: archive=%v restore=%v", hasArchive, hasRestore)
+	}
+}
+
+func TestJumpHostCRUDAndTunnelAgentUpgrade(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "upgrade.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := t.TempDir()
+	amdBytes := []byte("MOCK-LINUX-AMD64-AGENT-BINARY")
+	amdPath := filepath.Join(binDir, "alcorops-agent-linux-amd64")
+	if err := os.WriteFile(amdPath, amdBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const currentVersion, targetVersion = "v0.1.0", "v0.2.0"
+	if err := os.WriteFile(amdPath+".version", []byte(targetVersion+"\n2026-01-22T00:00:00Z\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantSum := sha256.Sum256(amdBytes)
+	wantHex := hex.EncodeToString(wantSum[:])
+
+	h := hub.New()
+	svc := service.New(st, h)
+	svc.AgentBinaryPath = binDir
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewTLSServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := ts.Client().Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// 1. Register node with jump host fields and verify persistence + update
+	cnResp := doReq(http.MethodPost, "/api/v1/nodes",
+		`{"id":"jump-node","ssh_host":"192.0.2.50","ssh_port":22,"ssh_user":"root","jump_host":"bastion.example.test","jump_port":2222,"jump_user":"ops"}`)
+	var cnDoc struct {
+		Node       store.Node `json:"node"`
+		AgentToken string     `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&cnDoc)
+	_ = cnResp.Body.Close()
+	if cnResp.StatusCode != http.StatusCreated || cnDoc.Node.JumpHost != "bastion.example.test" || cnDoc.Node.JumpPort != 2222 || cnDoc.Node.JumpUser != "ops" {
+		t.Fatalf("expected jump host persisted on create, got status=%d doc=%+v", cnResp.StatusCode, cnDoc)
+	}
+
+	// 2. Binary download endpoint serves requested arch
+	dlResp := doReq(http.MethodGet, "/api/v1/system/agent-binary?arch=amd64", "")
+	dlBytes, _ := io.ReadAll(dlResp.Body)
+	_ = dlResp.Body.Close()
+	if dlResp.StatusCode != http.StatusOK || string(dlBytes) != string(amdBytes) {
+		t.Fatalf("expected downloaded binary bytes, got status=%d len=%d", dlResp.StatusCode, len(dlBytes))
+	}
+
+	// 3. Offline upgrade returns 409 Conflict
+	offResp := doReq(http.MethodPost, "/api/v1/nodes/jump-node/upgrade", "")
+	_ = offResp.Body.Close()
+	if offResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 upgrading offline node, got %d", offResp.StatusCode)
+	}
+
+	wsURL := "wss" + strings.TrimPrefix(ts.URL, "https") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+cnDoc.AgentToken)
+	hdr.Set("X-Node-ID", "jump-node")
+	dialer := websocket.Dialer{TLSClientConfig: ts.Client().Transport.(*http.Transport).TLSClientConfig}
+	connectAgent := func(handler http.Handler) *http.Client {
+		t.Helper()
+		conn, _, err := dialer.Dial(wsURL, hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := tunnel.NewServerSession(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		go func() { _ = http.Serve(session, handler) }()
+		return tunnel.NewHTTPClient(session, 5*time.Second)
+	}
+	sendHB := func(cli *http.Client, ver, upgradeID string, canUpgrade bool) {
+		t.Helper()
+		hbPayload := protocol.HeartbeatPayload{
+			NodeID: "jump-node", AgentVersion: ver, Arch: "amd64", UpgradeID: upgradeID, TunnelUpgrade: canUpgrade,
+			AppsRoot: "/data/ai/apps", ModelsRoot: "/data/ai/models", BenchRoot: "/data/ai/bench",
+		}
+		b, _ := json.Marshal(hbPayload)
+		req, _ := http.NewRequest(http.MethodPost, "http://control-plane/internal/heartbeat", strings.NewReader(string(b)))
+		resp, err := cli.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("heartbeat failed: %d", resp.StatusCode)
+		}
+	}
+
+	pushed := make(chan string, 1)
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("POST /agent/v1/self-upgrade", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if string(body) != string(amdBytes) || r.Header.Get("X-AlcorOps-SHA256") != wantHex ||
+			r.Header.Get("X-AlcorOps-Target-Version") != targetVersion {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(protocol.SelfUpgradeResponse{OK: true})
+		pushed <- r.Header.Get("X-AlcorOps-Upgrade-ID")
+	})
+	oldClient := connectAgent(agentMux)
+	sendHB(oldClient, currentVersion, "", false)
+	insecureResp := doReq(http.MethodPost, "/api/v1/nodes/jump-node/upgrade", "")
+	_ = insecureResp.Body.Close()
+	if insecureResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 without upgrade capability, got %d", insecureResp.StatusCode)
+	}
+	sendHB(oldClient, currentVersion, "", true)
+	listed := func() service.NodeOverview {
+		t.Helper()
+		resp := doReq(http.MethodGet, "/api/v1/nodes", "")
+		defer resp.Body.Close()
+		var nodes []service.NodeOverview
+		if err := json.NewDecoder(resp.Body).Decode(&nodes); err != nil || len(nodes) != 1 {
+			t.Fatalf("expected one node in overview: %v (%v)", nodes, err)
+		}
+		return nodes[0]
+	}
+	if node := listed(); !node.AgentUpdateAvailable || !node.AgentUpgradeAvailable || node.AgentTargetVersion != targetVersion {
+		t.Fatalf("overview did not offer the packaged update: %+v", node)
+	}
+	upResp := doReq(http.MethodPost, "/api/v1/nodes/jump-node/upgrade", "")
+	var upDoc struct {
+		TaskID string     `json:"task_id"`
+		Task   store.Task `json:"task"`
+	}
+	_ = json.NewDecoder(upResp.Body).Decode(&upDoc)
+	_ = upResp.Body.Close()
+	if upResp.StatusCode != http.StatusAccepted || upDoc.TaskID == "" {
+		t.Fatalf("expected 202 accepted on tunnel upgrade, got status=%d doc=%+v", upResp.StatusCode, upDoc)
+	}
+
+	select {
+	case id := <-pushed:
+		if id != upDoc.TaskID {
+			t.Fatalf("upgrade ID %q did not match task", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Agent binary was not pushed")
+	}
+	sendHB(oldClient, targetVersion, upDoc.TaskID, true)
+	time.Sleep(650 * time.Millisecond)
+	if active, err := st.GetTask(upDoc.TaskID); err != nil || active.Status != "running" {
+		t.Fatalf("same-session heartbeat completed upgrade: %v, %v", active, err)
+	}
+
+	committed := make(chan string, 1)
+	newMux := http.NewServeMux()
+	newMux.HandleFunc("POST /agent/v1/self-upgrade/commit", func(w http.ResponseWriter, r *http.Request) {
+		committed <- r.Header.Get("X-AlcorOps-Upgrade-ID")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	newClient := connectAgent(newMux)
+	sendHB(newClient, targetVersion, upDoc.TaskID, true)
+	var finalTask *store.Task
+	waitTask := time.Now().Add(4 * time.Second)
+	for time.Now().Before(waitTask) {
+		tk, err := st.GetTask(upDoc.TaskID)
+		if err == nil && (tk.Status == "succeeded" || tk.Status == "failed") {
+			finalTask = tk
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if finalTask == nil || finalTask.Status != "succeeded" {
+		cur, _ := st.GetTask(upDoc.TaskID)
+		t.Fatalf("expected tunnel upgrade task succeeded, final=%+v current=%+v", finalTask, cur)
+	}
+	select {
+	case id := <-committed:
+		if id != upDoc.TaskID {
+			t.Fatalf("confirmed unexpected upgrade ID %q", id)
+		}
+	default:
+		t.Fatal("new process did not receive confirmation")
+	}
+
+	if node := listed(); node.AgentUpdateAvailable || node.AgentUpgradeAvailable {
+		t.Fatalf("overview still offers the installed version: %+v", node)
+	}
+
+	logs, _ := st.ListAuditLogs(20)
+	hasAudit := false
+	for _, l := range logs {
+		if l.Action == "node.agent_upgrade" && l.TargetID == "jump-node" {
+			hasAudit = true
+		}
+	}
+	if !hasAudit {
+		t.Fatal("expected node.agent_upgrade audit log entry")
 	}
 }

@@ -21,11 +21,15 @@ export interface Node {
   ssh_host: string
   ssh_port: number
   ssh_user: string
+  jump_host?: string
+  jump_port?: number
+  jump_user?: string
   status: 'online' | 'maintenance' | 'offline' | string
   accelerator: string
   gpu_count: number
   gpu_vram_mib: number
   agent_version: string
+  agent_uninstalled?: boolean
   apps_root: string
   bench_root: string
   models_root: string
@@ -133,6 +137,11 @@ export interface AppSummary {
 export interface NodeOverview {
   node: Node
   online: boolean
+  arch?: string
+  agent_target_version?: string
+  agent_update_available?: boolean
+  agent_upgrade_available?: boolean
+  tunnel_upgrade?: boolean
   hardware?: HardwareSnapshot
   apps: AppSummary[]
 }
@@ -379,7 +388,13 @@ export interface UpdateAppSettingsResponse {
   message: string
 }
 
+export type AgentSSHOperation = 'install' | 'upgrade' | 'reinstall' | 'uninstall'
+
 export interface BootstrapNodeRequest {
+  operation: AgentSSHOperation
+  reset_config?: boolean
+  host_fingerprint: string
+  jump_fingerprint?: string
   ssh_host?: string
   ssh_port?: number
   ssh_user?: string
@@ -387,7 +402,15 @@ export interface BootstrapNodeRequest {
   private_key?: string
   passphrase?: string
   password?: string
-  server_ws_url: string
+  jump_host?: string
+  jump_port?: number
+  jump_user?: string
+  disable_jump?: boolean
+  jump_auth_method?: 'same' | 'key' | 'password'
+  jump_private_key?: string
+  jump_passphrase?: string
+  jump_password?: string
+  server_ws_url?: string
   agent_token?: string
   rotate_token?: boolean
   apps_root?: string

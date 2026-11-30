@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -119,6 +121,8 @@ func NewRouter(svc *service.Service, auth *AuthManager) http.Handler {
 			adm.Patch("/nodes/{nodeID}", s.handleUpdateNode)
 			adm.Delete("/nodes/{nodeID}", s.handleDeleteNode)
 			adm.Post("/nodes/{nodeID}/bootstrap", s.handleBootstrapNode)
+			adm.Post("/nodes/{nodeID}/upgrade", s.handleUpgradeNodeAgent)
+			adm.Get("/system/agent-binary", s.handleDownloadAgentBinary)
 		})
 	})
 
@@ -433,6 +437,9 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		SSHHost     string `json:"ssh_host"`
 		SSHPort     int    `json:"ssh_port"`
 		SSHUser     string `json:"ssh_user"`
+		JumpHost    string `json:"jump_host"`
+		JumpPort    int    `json:"jump_port"`
+		JumpUser    string `json:"jump_user"`
 		AppsRoot    string `json:"apps_root"`
 		BenchRoot   string `json:"bench_root"`
 		ModelsRoot  string `json:"models_root"`
@@ -446,6 +453,10 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid node id: "+err.Error())
 		return
 	}
+	if req.JumpPort < 0 || req.JumpPort > 65535 {
+		writeErr(w, http.StatusBadRequest, "jump_port must be between 1 and 65535")
+		return
+	}
 	if strings.TrimSpace(req.SSHHost) == "" {
 		req.SSHHost = req.ID
 	}
@@ -455,6 +466,9 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		SSHHost:     req.SSHHost,
 		SSHPort:     req.SSHPort,
 		SSHUser:     req.SSHUser,
+		JumpHost:    req.JumpHost,
+		JumpPort:    req.JumpPort,
+		JumpUser:    req.JumpUser,
 		AppsRoot:    req.AppsRoot,
 		BenchRoot:   req.BenchRoot,
 		ModelsRoot:  req.ModelsRoot,
@@ -485,6 +499,9 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		SSHHost     *string `json:"ssh_host"`
 		SSHUser     *string `json:"ssh_user"`
 		SSHPort     *int    `json:"ssh_port"`
+		JumpHost    *string `json:"jump_host"`
+		JumpPort    *int    `json:"jump_port"`
+		JumpUser    *string `json:"jump_user"`
 		Status      *string `json:"status"`
 		AppsRoot    *string `json:"apps_root"`
 		BenchRoot   *string `json:"bench_root"`
@@ -494,11 +511,18 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if req.JumpPort != nil && (*req.JumpPort < 0 || *req.JumpPort > 65535) {
+		writeErr(w, http.StatusBadRequest, "jump_port must be between 1 and 65535")
+		return
+	}
 	node, err := s.Svc.Store.PatchNodeMeta(nodeID, store.NodeMetaPatch{
 		DisplayName: req.DisplayName,
 		SSHHost:     req.SSHHost,
 		SSHUser:     req.SSHUser,
 		SSHPort:     req.SSHPort,
+		JumpHost:    req.JumpHost,
+		JumpPort:    req.JumpPort,
+		JumpUser:    req.JumpUser,
 		Status:      req.Status,
 		AppsRoot:    req.AppsRoot,
 		BenchRoot:   req.BenchRoot,
@@ -525,18 +549,19 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	nodeID := chi.URLParam(r, "nodeID")
-	force := r.URL.Query().Get("force") == "true"
 	if s.Svc.Hub.IsOnline(nodeID) {
-		if !force {
-			writeErr(w, http.StatusConflict, "disconnect agent before deleting node (or pass force=true)")
-			return
-		}
-		s.Svc.Hub.Disconnect(nodeID)
-	}
-	if err := s.Svc.Store.DeleteNode(nodeID); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusConflict, store.ErrNodeAgentNotUninstalled.Error())
 		return
 	}
+	if err := s.Svc.Store.DeleteNode(nodeID); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrNodeAgentNotUninstalled) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	s.Svc.Hub.Disconnect(nodeID)
 	op := UserFromContext(r.Context())
 	_ = s.Svc.Store.WriteAuditLog(store.AuditLog{
 		OperatorID:   op.ID,
@@ -544,7 +569,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		Action:       "node.delete",
 		TargetType:   "node",
 		TargetID:     nodeID,
-		DetailJSON:   fmt.Sprintf(`{"force":%t}`, force),
+		DetailJSON:   `{"agent_uninstalled":true}`,
 		IPAddr:       clientIP(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -748,7 +773,11 @@ func (s *Server) handleBootstrapNode(w http.ResponseWriter, r *http.Request) {
 	}
 	task, err := s.Svc.StartBootstrapNode(r.Context(), nodeID, req, UserFromContext(r.Context()), clientIP(r))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrNodeAgentTaskRunning) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
@@ -1041,6 +1070,45 @@ func (s *Server) handleDownloadSkillZip(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (s *Server) handleUpgradeNodeAgent(w http.ResponseWriter, r *http.Request) {
+	nodeID := chi.URLParam(r, "nodeID")
+	op := UserFromContext(r.Context())
+	task, err := s.Svc.StartAgentUpgrade(r.Context(), nodeID, op, clientIP(r))
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, service.ErrUpgradeConflict) || errors.Is(err, store.ErrNodeAgentTaskRunning) {
+			status = http.StatusConflict
+		} else if strings.Contains(strings.ToLower(err.Error()), "not found") && !strings.Contains(strings.ToLower(err.Error()), "binary") {
+			status = http.StatusNotFound
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"task_id": task.ID,
+		"task":    task,
+	})
+}
+
+func (s *Server) handleDownloadAgentBinary(w http.ResponseWriter, r *http.Request) {
+	arch := strings.TrimSpace(r.URL.Query().Get("arch"))
+	if arch == "" {
+		arch = "amd64"
+	}
+	binPath, filename, err := s.Svc.ResolveAgentBinaryForDownload(arch)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if _, statErr := os.Stat(binPath); statErr != nil {
+		writeErr(w, http.StatusNotFound, statErr.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	http.ServeFile(w, r, binPath)
 }
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {

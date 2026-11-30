@@ -14,25 +14,24 @@ import (
 )
 
 type nodeEntry struct {
-	session   *yamux.Session
-	client    *http.Client
-	connected time.Time
+	session           *yamux.Session
+	client            *http.Client
+	connected         time.Time
+	receivedHeartbeat bool
 }
 
 type Hub struct {
-	mu            sync.RWMutex
-	conns         map[string]*nodeEntry
-	snapshots     map[string]protocol.HeartbeatPayload
-	lastHeartbeat map[string]time.Time
-	subscribers   map[chan struct{}]struct{}
+	mu          sync.RWMutex
+	conns       map[string]*nodeEntry
+	snapshots   map[string]protocol.HeartbeatPayload
+	subscribers map[chan struct{}]struct{}
 }
 
 func New() *Hub {
 	return &Hub{
-		conns:         make(map[string]*nodeEntry),
-		snapshots:     make(map[string]protocol.HeartbeatPayload),
-		lastHeartbeat: make(map[string]time.Time),
-		subscribers:   make(map[chan struct{}]struct{}),
+		conns:       make(map[string]*nodeEntry),
+		snapshots:   make(map[string]protocol.HeartbeatPayload),
+		subscribers: make(map[chan struct{}]struct{}),
 	}
 }
 
@@ -72,11 +71,14 @@ func (h *Hub) Attach(nodeID string, sess *yamux.Session, onHeartbeat func(protoc
 		}
 		hb.NodeID = nodeID
 		h.mu.Lock()
-		h.snapshots[nodeID] = hb
-		if h.lastHeartbeat == nil {
-			h.lastHeartbeat = make(map[string]time.Time)
+		if h.conns[nodeID] != entry {
+			h.mu.Unlock()
+			w.WriteHeader(http.StatusConflict)
+			return
 		}
-		h.lastHeartbeat[nodeID] = time.Now().UTC()
+		entry.receivedHeartbeat = true
+		h.snapshots[nodeID] = hb
+
 		h.mu.Unlock()
 		if onHeartbeat != nil {
 			onHeartbeat(hb)
@@ -119,6 +121,7 @@ func (h *Hub) Disconnect(nodeID string) {
 		_ = entry.session.Close()
 	}
 	h.notify()
+	h.notify()
 }
 
 func (h *Hub) Snapshot(nodeID string) (protocol.HeartbeatPayload, bool) {
@@ -128,10 +131,15 @@ func (h *Hub) Snapshot(nodeID string) (protocol.HeartbeatPayload, bool) {
 	return s, ok
 }
 
-func (h *Hub) LastHeartbeatAt(nodeID string) time.Time {
+// ConnectedHeartbeat returns a snapshot only if the current tunnel has sent it.
+func (h *Hub) ConnectedHeartbeat(nodeID string) (protocol.HeartbeatPayload, time.Time, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.lastHeartbeat[nodeID]
+	entry := h.conns[nodeID]
+	if entry == nil || entry.session.IsClosed() || !entry.receivedHeartbeat {
+		return protocol.HeartbeatPayload{}, time.Time{}, false
+	}
+	return h.snapshots[nodeID], entry.connected, true
 }
 
 func (h *Hub) AllSnapshots() map[string]protocol.HeartbeatPayload {

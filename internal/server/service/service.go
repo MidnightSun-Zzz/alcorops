@@ -48,10 +48,15 @@ func New(st *store.Store, h *hub.Hub) *Service {
 }
 
 type NodeOverview struct {
-	Node     store.Node                 `json:"node"`
-	Online   bool                       `json:"online"`
-	Hardware *protocol.HardwareSnapshot `json:"hardware,omitempty"`
-	Apps     []protocol.AppSummary      `json:"apps"`
+	Node                  store.Node                 `json:"node"`
+	Online                bool                       `json:"online"`
+	Arch                  string                     `json:"arch,omitempty"`
+	AgentTargetVersion    string                     `json:"agent_target_version,omitempty"`
+	AgentUpgradeAvailable bool                       `json:"agent_upgrade_available,omitempty"`
+	AgentUpdateAvailable  bool                       `json:"agent_update_available,omitempty"`
+	TunnelUpgrade         bool                       `json:"tunnel_upgrade,omitempty"`
+	Hardware              *protocol.HardwareSnapshot `json:"hardware,omitempty"`
+	Apps                  []protocol.AppSummary      `json:"apps"`
 }
 
 type ClusterOverview struct {
@@ -69,6 +74,15 @@ func (s *Service) BuildOverview() (ClusterOverview, error) {
 		Timestamp: time.Now().UTC(),
 		Nodes:     make([]NodeOverview, 0, len(nodes)),
 	}
+	packages := make(map[string]agentPackage)
+	getPackage := func(arch string) agentPackage {
+		if pkg, ok := packages[arch]; ok {
+			return pkg
+		}
+		pkg, _ := s.resolveAgentPackage(arch)
+		packages[arch] = pkg
+		return pkg
+	}
 	for _, n := range nodes {
 		online := s.Hub.IsOnline(n.ID)
 		if !online && n.Status == "online" {
@@ -80,12 +94,35 @@ func (s *Service) BuildOverview() (ClusterOverview, error) {
 			Apps:   []protocol.AppSummary{},
 		}
 		if snap, ok := snaps[n.ID]; ok {
+			item.Arch = snap.Arch
+			if current, _, connected := s.Hub.ConnectedHeartbeat(n.ID); connected {
+				item.TunnelUpgrade = current.TunnelUpgrade && current.Arch != ""
+			}
 			hw := snap.Hardware
 			item.Hardware = &hw
 			if snap.Apps != nil {
 				item.Apps = snap.Apps
 			}
 		}
+		snap := snaps[n.ID]
+		if snap.AgentVersion == "" {
+			snap.AgentVersion = n.AgentVersion
+		}
+		var target agentPackage
+		if item.Arch != "" {
+			target = getPackage(item.Arch)
+		} else {
+			amd64, arm64 := getPackage("amd64"), getPackage("arm64")
+			if amd64.version == arm64.version {
+				target = amd64
+			}
+		}
+		item.AgentTargetVersion = target.version
+		item.AgentUpdateAvailable = !n.AgentUninstalled && target.newerThan(snap)
+		_, comparable := compareReleaseVersions(target.version, snap.AgentVersion)
+		legacyUpgrade := !item.TunnelUpgrade && snap.AgentBuildTime == "" && !comparable &&
+			snap.AgentVersion != "" && target.version != "" && target.version != snap.AgentVersion
+		item.AgentUpgradeAvailable = online && !n.AgentUninstalled && (item.AgentUpdateAvailable || legacyUpgrade)
 		out.Nodes = append(out.Nodes, item)
 	}
 	return out, nil
@@ -132,24 +169,32 @@ func (s *Service) ListApps(nodeFilter, statusFilter, categoryFilter, query strin
 }
 
 func (s *Service) ProxyJSON(ctx context.Context, nodeID, method, agentPath string, reqBody any, respOut any) error {
-	cli, err := s.Hub.ClientFor(nodeID)
-	if err != nil {
-		return err
-	}
 	var bodyReader io.Reader
+	var headers map[string]string
 	if reqBody != nil {
 		b, err := json.Marshal(reqBody)
 		if err != nil {
 			return err
 		}
 		bodyReader = bytes.NewReader(b)
+		headers = map[string]string{"Content-Type": "application/json"}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://agent"+agentPath, bodyReader)
+	return s.ProxyRaw(ctx, nodeID, method, agentPath, headers, bodyReader, respOut)
+}
+
+// ProxyRaw forwards an HTTP request with an arbitrary body stream (such as a binary upgrade)
+// to an agent over the reverse Yamux tunnel and optionally decodes the JSON response.
+func (s *Service) ProxyRaw(ctx context.Context, nodeID, method, agentPath string, headers map[string]string, body io.Reader, respOut any) error {
+	cli, err := s.Hub.ClientFor(nodeID)
 	if err != nil {
 		return err
 	}
-	if reqBody != nil {
-		req.Header.Set("Content-Type", "application/json")
+	req, err := http.NewRequestWithContext(ctx, method, "http://agent"+agentPath, body)
+	if err != nil {
+		return err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	resp, err := cli.Do(req)
 	if err != nil {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -334,5 +335,88 @@ func TestFailStaleTasks(t *testing.T) {
 	}
 	if gotDone.Status != "succeeded" {
 		t.Fatalf("expected succeeded task untouched, got %+v", gotDone)
+	}
+}
+
+func TestNodeJumpColumnsMigrationCRUDAndAgentTaskReservation(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy-nodes.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create a node, check jump fields create/patch/clear cleanly
+	created, _, err := st.CreateNode(Node{
+		ID:       "scgpu",
+		SSHHost:  "192.0.2.50",
+		SSHPort:  22,
+		SSHUser:  "root",
+		JumpHost: "bastion.example.test",
+		JumpPort: 2222,
+		JumpUser: "ops",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.JumpHost != "bastion.example.test" || created.JumpPort != 2222 || created.JumpUser != "ops" {
+		t.Fatalf("unexpected jump metadata after CreateNode: %+v", created)
+	}
+
+	// Patch jump host to empty clears it while preserving ssh_host
+	empty := ""
+	newPort := 22
+	updated, err := st.PatchNodeMeta("scgpu", NodeMetaPatch{
+		JumpHost: &empty,
+		JumpPort: &newPort,
+		JumpUser: &empty,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.JumpHost != "" || updated.JumpUser != "" || updated.JumpPort != 22 {
+		t.Fatalf("expected jump metadata cleared, got %+v", updated)
+	}
+
+	actions := []string{"bootstrap", "agent_upgrade", "agent_reinstall", "agent_uninstall"}
+	results := make(chan error, len(actions))
+	for _, action := range actions {
+		go func() {
+			_, err := st.CreateNodeAgentTask(Task{NodeID: created.ID, Action: action})
+			results <- err
+		}()
+	}
+	reserved := 0
+	for range actions {
+		switch err := <-results; {
+		case err == nil:
+			reserved++
+		case errors.Is(err, ErrNodeAgentTaskRunning):
+		default:
+			t.Fatal(err)
+		}
+	}
+	if reserved != 1 {
+		t.Fatalf("expected one reservation, got %d", reserved)
+	}
+	tasks, err := st.ListTasks(created.ID, 10)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("expected one active task: %v, %v", tasks, err)
+	}
+	if err := st.FinishTask(tasks[0].ID, "succeeded", "{}", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateNodeAgentTask(Task{NodeID: created.ID, Action: "bootstrap"}); err != nil {
+		t.Fatalf("finished task did not release reservation: %v", err)
+	}
+	_ = st.Close()
+
+	// Re-open existing DB to exercise idempotent ensureNodeColumns on non-empty DB
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen DB failed: %v", err)
+	}
+	defer st2.Close()
+	reloaded, err := st2.GetNode("scgpu")
+	if err != nil || reloaded.SSHHost != "192.0.2.50" {
+		t.Fatalf("unexpected node after reopen: %+v (err=%v)", reloaded, err)
 	}
 }

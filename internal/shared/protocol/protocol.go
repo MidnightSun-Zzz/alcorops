@@ -78,15 +78,19 @@ type AppSummary struct {
 }
 
 type HeartbeatPayload struct {
-	NodeID       string           `json:"node_id"`
-	AgentVersion string           `json:"agent_version"`
-	Hostname     string           `json:"hostname"`
-	AppsRoot     string           `json:"apps_root,omitempty"`
-	ModelsRoot   string           `json:"models_root,omitempty"`
-	BenchRoot    string           `json:"bench_root,omitempty"`
-	Timestamp    time.Time        `json:"timestamp"`
-	Hardware     HardwareSnapshot `json:"hardware"`
-	Apps         []AppSummary     `json:"apps"`
+	NodeID         string           `json:"node_id"`
+	AgentVersion   string           `json:"agent_version"`
+	Arch           string           `json:"arch,omitempty"`
+	AgentBuildTime string           `json:"agent_build_time,omitempty"`
+	TunnelUpgrade  bool             `json:"tunnel_upgrade,omitempty"`
+	UpgradeID      string           `json:"upgrade_id,omitempty"`
+	Hostname       string           `json:"hostname"`
+	AppsRoot       string           `json:"apps_root,omitempty"`
+	ModelsRoot     string           `json:"models_root,omitempty"`
+	BenchRoot      string           `json:"bench_root,omitempty"`
+	Timestamp      time.Time        `json:"timestamp"`
+	Hardware       HardwareSnapshot `json:"hardware"`
+	Apps           []AppSummary     `json:"apps"`
 }
 
 type ConflictInstance struct {
@@ -271,20 +275,45 @@ type UpdateAppSettingsResponse struct {
 }
 
 type BootstrapNodeRequest struct {
-	SSHHost     string `json:"ssh_host,omitempty"`
-	SSHPort     int    `json:"ssh_port,omitempty"`
-	SSHUser     string `json:"ssh_user,omitempty"`
-	AuthMethod  string `json:"auth_method"` // "key" | "password"
-	PrivateKey  string `json:"private_key,omitempty"`
-	Passphrase  string `json:"passphrase,omitempty"`
-	Password    string `json:"password,omitempty"`
-	ServerWSURL string `json:"server_ws_url"`
-	AgentToken  string `json:"agent_token,omitempty"`
-	RotateToken bool   `json:"rotate_token,omitempty"`
-	AppsRoot    string `json:"apps_root,omitempty"`
-	ModelsRoot  string `json:"models_root,omitempty"`
-	BenchRoot   string `json:"bench_root,omitempty"`
-	UseSudo     bool   `json:"use_sudo,omitempty"`
+	ResetConfig     bool   `json:"reset_config,omitempty"`
+	Operation       string `json:"operation,omitempty"` // install | upgrade | reinstall
+	HostFingerprint string `json:"host_fingerprint"`
+	JumpFingerprint string `json:"jump_fingerprint,omitempty"`
+	SSHHost         string `json:"ssh_host,omitempty"`
+	SSHPort         int    `json:"ssh_port,omitempty"`
+	SSHUser         string `json:"ssh_user,omitempty"`
+	AuthMethod      string `json:"auth_method"` // "key" | "password"
+	PrivateKey      string `json:"private_key,omitempty"`
+	Passphrase      string `json:"passphrase,omitempty"`
+	Password        string `json:"password,omitempty"`
+	JumpHost        string `json:"jump_host,omitempty"`
+	JumpPort        int    `json:"jump_port,omitempty"`
+	JumpUser        string `json:"jump_user,omitempty"`
+	DisableJump     bool   `json:"disable_jump,omitempty"`
+	JumpAuthMethod  string `json:"jump_auth_method,omitempty"` // "" | "same" | "key" | "password"
+	JumpPrivateKey  string `json:"jump_private_key,omitempty"`
+	JumpPassphrase  string `json:"jump_passphrase,omitempty"`
+	JumpPassword    string `json:"jump_password,omitempty"`
+	ServerWSURL     string `json:"server_ws_url"`
+	AgentToken      string `json:"agent_token,omitempty"`
+	RotateToken     bool   `json:"rotate_token,omitempty"`
+	AppsRoot        string `json:"apps_root,omitempty"`
+	ModelsRoot      string `json:"models_root,omitempty"`
+	BenchRoot       string `json:"bench_root,omitempty"`
+	UseSudo         bool   `json:"use_sudo,omitempty"`
+}
+
+const (
+	AgentUpgradeRollbackDelay = 55 * time.Second
+	MaxAgentUpgradeBytes      = 64 << 20
+)
+
+type SelfUpgradeResponse struct {
+	OK              bool   `json:"ok"`
+	Message         string `json:"message"`
+	PreviousVersion string `json:"previous_version,omitempty"`
+	TargetVersion   string `json:"target_version,omitempty"`
+	BackupPath      string `json:"backup_path,omitempty"`
 }
 
 type BootstrapStep struct {

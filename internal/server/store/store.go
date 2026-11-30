@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,23 +33,27 @@ type User struct {
 }
 
 type Node struct {
-	ID             string     `json:"id"`
-	DisplayName    string     `json:"display_name"`
-	SSHHost        string     `json:"ssh_host"`
-	SSHPort        int        `json:"ssh_port"`
-	SSHUser        string     `json:"ssh_user"`
-	AgentTokenHash string     `json:"-"`
-	Status         string     `json:"status"`
-	Accelerator    string     `json:"accelerator"`
-	GPUCount       int        `json:"gpu_count"`
-	GPUVRAMMiB     int        `json:"gpu_vram_mib"`
-	AgentVersion   string     `json:"agent_version"`
-	AppsRoot       string     `json:"apps_root"`
-	BenchRoot      string     `json:"bench_root"`
-	ModelsRoot     string     `json:"models_root"`
-	LastSeenAt     *time.Time `json:"last_seen_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID               string     `json:"id"`
+	DisplayName      string     `json:"display_name"`
+	SSHHost          string     `json:"ssh_host"`
+	SSHPort          int        `json:"ssh_port"`
+	SSHUser          string     `json:"ssh_user"`
+	JumpHost         string     `json:"jump_host,omitempty"`
+	JumpPort         int        `json:"jump_port,omitempty"`
+	JumpUser         string     `json:"jump_user,omitempty"`
+	AgentTokenHash   string     `json:"-"`
+	Status           string     `json:"status"`
+	Accelerator      string     `json:"accelerator"`
+	GPUCount         int        `json:"gpu_count"`
+	GPUVRAMMiB       int        `json:"gpu_vram_mib"`
+	AgentVersion     string     `json:"agent_version"`
+	AgentUninstalled bool       `json:"agent_uninstalled"`
+	AppsRoot         string     `json:"apps_root"`
+	BenchRoot        string     `json:"bench_root"`
+	ModelsRoot       string     `json:"models_root"`
+	LastSeenAt       *time.Time `json:"last_seen_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type Task struct {
@@ -109,6 +114,9 @@ CREATE TABLE IF NOT EXISTS nodes (
   ssh_host         TEXT NOT NULL,
   ssh_port         INTEGER NOT NULL DEFAULT 22,
   ssh_user         TEXT NOT NULL DEFAULT 'root',
+  jump_host        TEXT NOT NULL DEFAULT '',
+  jump_port        INTEGER NOT NULL DEFAULT 22,
+  jump_user        TEXT NOT NULL DEFAULT '',
   agent_token_hash TEXT NOT NULL,
   status           TEXT NOT NULL DEFAULT 'offline' CHECK (status IN ('online', 'maintenance', 'offline')),
   accelerator      TEXT NOT NULL DEFAULT 'unknown',
@@ -234,11 +242,40 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
 	}
+	if err := ensureNodeColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply node column migrations: %w", err)
+	}
 	if err := ensureBenchColumns(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply bench column migrations: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+func ensureNodeColumns(db *sql.DB) error {
+	existing, err := tableColumns(db, "nodes")
+	if err != nil {
+		return err
+	}
+	migrations := []struct {
+		column  string
+		ddlType string
+	}{
+		{"jump_host", "TEXT NOT NULL DEFAULT ''"},
+		{"jump_port", "INTEGER NOT NULL DEFAULT 22"},
+		{"jump_user", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_uninstalled", "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, m := range migrations {
+		if existing[m.column] {
+			continue
+		}
+		if _, err := db.Exec(fmt.Sprintf("ALTER TABLE nodes ADD COLUMN %s %s", m.column, m.ddlType)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
@@ -437,6 +474,11 @@ func (s *Store) CreateNode(n Node) (*Node, string, error) {
 	if n.SSHUser == "" {
 		n.SSHUser = "root"
 	}
+	n.JumpHost = strings.TrimSpace(n.JumpHost)
+	if n.JumpPort <= 0 {
+		n.JumpPort = 22
+	}
+	n.JumpUser = strings.TrimSpace(n.JumpUser)
 	if n.AppsRoot == "" {
 		n.AppsRoot = "/data/ai/apps"
 	}
@@ -451,9 +493,9 @@ func (s *Store) CreateNode(n Node) (*Node, string, error) {
 	}
 	now := time.Now().UTC()
 	_, err = s.db.Exec(
-		`INSERT INTO nodes (id, display_name, ssh_host, ssh_port, ssh_user, agent_token_hash, status, accelerator, apps_root, bench_root, models_root, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, 'offline', 'unknown', ?, ?, ?, ?, ?)`,
-		n.ID, n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, HashToken(rawToken), n.AppsRoot, n.BenchRoot, n.ModelsRoot, now, now,
+		`INSERT INTO nodes (id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, apps_root, bench_root, models_root, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'offline', 'unknown', ?, ?, ?, ?, ?)`,
+		n.ID, n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.JumpHost, n.JumpPort, n.JumpUser, HashToken(rawToken), n.AppsRoot, n.BenchRoot, n.ModelsRoot, now, now,
 	)
 	if err != nil {
 		return nil, "", err
@@ -463,12 +505,12 @@ func (s *Store) CreateNode(n Node) (*Node, string, error) {
 }
 
 func (s *Store) GetNode(id string) (*Node, error) {
-	row := s.db.QueryRow(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, agent_uninstalled, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes WHERE id = ?`, id)
 	return scanNode(row)
 }
 
 func (s *Store) ListNodes() ([]Node, error) {
-	rows, err := s.db.Query(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, display_name, ssh_host, ssh_port, ssh_user, jump_host, jump_port, jump_user, agent_token_hash, status, accelerator, gpu_count, gpu_vram_mib, agent_version, agent_uninstalled, apps_root, bench_root, models_root, last_seen_at, created_at, updated_at FROM nodes ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +542,7 @@ func (s *Store) UpdateNodeHeartbeat(nodeID, accel string, gpuCount, gpuVRAMMiB i
 	now := time.Now().UTC()
 	_, err := s.db.Exec(
 		`UPDATE nodes SET status = CASE WHEN status = 'maintenance' THEN 'maintenance' ELSE 'online' END,
-		 accelerator = ?, gpu_count = ?, gpu_vram_mib = ?, agent_version = ?, last_seen_at = ?, updated_at = ?
+		 accelerator = ?, gpu_count = ?, gpu_vram_mib = ?, agent_version = ?, agent_uninstalled = 0, last_seen_at = ?, updated_at = ?
 		 WHERE id = ?`,
 		accel, gpuCount, gpuVRAMMiB, agentVersion, now, now, nodeID,
 	)
@@ -517,6 +559,9 @@ type NodeMetaPatch struct {
 	SSHHost     *string
 	SSHUser     *string
 	SSHPort     *int
+	JumpHost    *string
+	JumpPort    *int
+	JumpUser    *string
 	Status      *string
 	AppsRoot    *string
 	BenchRoot   *string
@@ -540,6 +585,19 @@ func (s *Store) PatchNodeMeta(nodeID string, p NodeMetaPatch) (*Node, error) {
 	if p.SSHPort != nil && *p.SSHPort > 0 {
 		n.SSHPort = *p.SSHPort
 	}
+	if p.JumpHost != nil {
+		n.JumpHost = strings.TrimSpace(*p.JumpHost)
+	}
+	if p.JumpPort != nil {
+		if *p.JumpPort > 0 {
+			n.JumpPort = *p.JumpPort
+		} else {
+			n.JumpPort = 22
+		}
+	}
+	if p.JumpUser != nil {
+		n.JumpUser = strings.TrimSpace(*p.JumpUser)
+	}
 	if p.Status != nil && strings.TrimSpace(*p.Status) != "" {
 		n.Status = strings.TrimSpace(*p.Status)
 	}
@@ -553,8 +611,8 @@ func (s *Store) PatchNodeMeta(nodeID string, p NodeMetaPatch) (*Node, error) {
 		n.ModelsRoot = strings.TrimSpace(*p.ModelsRoot)
 	}
 	_, err = s.db.Exec(
-		`UPDATE nodes SET display_name=?, ssh_host=?, ssh_port=?, ssh_user=?, status=?, apps_root=?, bench_root=?, models_root=?, updated_at=? WHERE id=?`,
-		n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.Status, n.AppsRoot, n.BenchRoot, n.ModelsRoot, time.Now().UTC(), nodeID,
+		`UPDATE nodes SET display_name=?, ssh_host=?, ssh_port=?, ssh_user=?, jump_host=?, jump_port=?, jump_user=?, status=?, apps_root=?, bench_root=?, models_root=?, updated_at=? WHERE id=?`,
+		n.DisplayName, n.SSHHost, n.SSHPort, n.SSHUser, n.JumpHost, n.JumpPort, n.JumpUser, n.Status, n.AppsRoot, n.BenchRoot, n.ModelsRoot, time.Now().UTC(), nodeID,
 	)
 	if err != nil {
 		return nil, err
@@ -572,8 +630,30 @@ func (s *Store) UpdateNodeMeta(nodeID string, displayName, sshHost, sshUser, sta
 	})
 }
 
+var ErrNodeAgentNotUninstalled = errors.New("请先卸载节点上的 Agent，并等待操作完成")
+
 func (s *Store) DeleteNode(nodeID string) error {
-	_, err := s.db.Exec(`DELETE FROM nodes WHERE id = ?`, nodeID)
+	result, err := s.db.Exec(`DELETE FROM nodes WHERE id = ? AND agent_uninstalled = 1 AND NOT EXISTS (
+		SELECT 1 FROM tasks WHERE node_id = ?
+		AND status IN ('pending', 'running') AND action IN ('bootstrap', 'agent_upgrade', 'agent_reinstall', 'agent_uninstall')
+	)`, nodeID, nodeID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNodeAgentNotUninstalled
+	}
+	return nil
+}
+
+func (s *Store) SetAgentUninstalled(nodeID string, uninstalled bool) error {
+	_, err := s.db.Exec(`UPDATE nodes SET agent_uninstalled = ?,
+		status = CASE WHEN ? THEN 'offline' ELSE status END, updated_at = ? WHERE id = ?`,
+		uninstalled, uninstalled, time.Now().UTC(), nodeID)
 	return err
 }
 
@@ -599,8 +679,8 @@ func scanNode(sc scanner) (*Node, error) {
 	var n Node
 	var lastSeen sql.NullTime
 	if err := sc.Scan(
-		&n.ID, &n.DisplayName, &n.SSHHost, &n.SSHPort, &n.SSHUser, &n.AgentTokenHash,
-		&n.Status, &n.Accelerator, &n.GPUCount, &n.GPUVRAMMiB, &n.AgentVersion,
+		&n.ID, &n.DisplayName, &n.SSHHost, &n.SSHPort, &n.SSHUser, &n.JumpHost, &n.JumpPort, &n.JumpUser, &n.AgentTokenHash,
+		&n.Status, &n.Accelerator, &n.GPUCount, &n.GPUVRAMMiB, &n.AgentVersion, &n.AgentUninstalled,
 		&n.AppsRoot, &n.BenchRoot, &n.ModelsRoot, &lastSeen, &n.CreatedAt, &n.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -614,7 +694,19 @@ func scanNode(sc scanner) (*Node, error) {
 
 // --- Tasks ---
 
+// ErrNodeAgentTaskRunning identifies a conflicting install or upgrade on this node.
+var ErrNodeAgentTaskRunning = errors.New("node agent task already running")
+
 func (s *Store) CreateTask(t Task) (*Task, error) {
+	return s.createTask(t, false)
+}
+
+// CreateNodeAgentTask reserves the node for a single Agent lifecycle operation.
+func (s *Store) CreateNodeAgentTask(t Task) (*Task, error) {
+	return s.createTask(t, true)
+}
+
+func (s *Store) createTask(t Task, exclusive bool) (*Task, error) {
 	if t.ID == "" {
 		t.ID = uuid.NewString()
 	}
@@ -628,13 +720,26 @@ func (s *Store) CreateTask(t Task) (*Task, error) {
 		t.ResultJSON = "{}"
 	}
 	now := time.Now().UTC()
-	_, err := s.db.Exec(
-		`INSERT INTO tasks (id, node_id, app_id, instance_id, action, status, payload_json, result_json, error_msg, operator_id, started_at, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.NodeID, t.AppID, t.InstanceID, t.Action, t.Status, t.PayloadJSON, t.ResultJSON, t.ErrorMsg, t.OperatorID, now, now,
-	)
+	query := `INSERT INTO tasks (id, node_id, app_id, instance_id, action, status, payload_json, result_json, error_msg, operator_id, started_at, created_at)
+	          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+	args := []any{t.ID, t.NodeID, t.AppID, t.InstanceID, t.Action, t.Status, t.PayloadJSON, t.ResultJSON, t.ErrorMsg, t.OperatorID, now, now}
+	if exclusive {
+		query += ` WHERE NOT EXISTS (
+			SELECT 1 FROM tasks WHERE node_id = ? AND status IN ('pending', 'running')
+			AND action IN ('bootstrap', 'agent_upgrade', 'agent_reinstall', 'agent_uninstall')
+		)`
+		args = append(args, t.NodeID)
+	}
+	result, err := s.db.Exec(query, args...)
 	if err != nil {
 		return nil, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, ErrNodeAgentTaskRunning
 	}
 	return s.GetTask(t.ID)
 }

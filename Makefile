@@ -33,14 +33,17 @@ web-dev:
 build-agent:
 	@mkdir -p $(DIST_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent ./cmd/agent
+	@printf '%s\n%s\n' "$(APP_VERSION)" "$(BUILD_TIME)" > $(DIST_DIR)/alcorops-agent.version
 
 build-agent-amd64:
 	@mkdir -p $(DIST_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent-linux-amd64 ./cmd/agent
+	@printf '%s\n%s\n' "$(APP_VERSION)" "$(BUILD_TIME)" > $(DIST_DIR)/alcorops-agent-linux-amd64.version
 
 build-agent-arm64:
 	@mkdir -p $(DIST_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/alcorops-agent-linux-arm64 ./cmd/agent
+	@printf '%s\n%s\n' "$(APP_VERSION)" "$(BUILD_TIME)" > $(DIST_DIR)/alcorops-agent-linux-arm64.version
 
 build-agents: build-agent-amd64 build-agent-arm64
 
