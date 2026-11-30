@@ -799,3 +799,656 @@ func TestNodeEditAndForceDeleteOnlineNode(t *testing.T) {
 		t.Fatal("expected node removed from store after force delete")
 	}
 }
+
+func TestMaintenanceModeReconnectAndGuards(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "maint.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	cnResp := doReq(http.MethodPost, "/api/v1/nodes", `{"id":"maint-node","ssh_host":"10.0.0.20"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	// Put node into maintenance mode before agent connects
+	patchResp := doReq(http.MethodPatch, "/api/v1/nodes/maint-node", `{"status":"maintenance"}`)
+	_ = patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 setting maintenance, got %d", patchResp.StatusCode)
+	}
+
+	// Connect agent over WebSocket/yamux
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "maint-node")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatalf("agent dial failed: %v", err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("/agent/v1/apps/demo/instances/1/stop", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true, Message: "stopped"})
+	})
+	agentMux.HandleFunc("/agent/v1/apps/demo/instances/1/config", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.UpdateConfigResponse{OK: true, Applied: false, EnvMasked: map[string]string{"SVC_PORT": "8000"}})
+	})
+	agentMux.HandleFunc("/agent/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]protocol.AppSummary{})
+	})
+	go func() { _ = http.Serve(agentSess, agentMux) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("maint-node") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !h.IsOnline("maint-node") {
+		t.Fatal("expected hub to report maint-node online")
+	}
+
+	// Node DB status must remain maintenance after reconnect
+	n, err := st.GetNode("maint-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Status != "maintenance" {
+		t.Fatalf("expected node status to remain maintenance after reconnect, got %q", n.Status)
+	}
+
+	// Mutating operations blocked with 409 Conflict
+	blockedCalls := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/nodes/maint-node/apps", `{"app_id":"demo"}`},
+		{http.MethodPost, "/api/v1/nodes/maint-node/apps/demo/instances/1/start", `{}`},
+		{http.MethodPatch, "/api/v1/nodes/maint-node/apps/demo/instances/1/config", `{"updates":{"SVC_PORT":"8001"},"apply":true}`},
+		{http.MethodPost, "/api/v1/nodes/maint-node/apps/demo/instances", `{}`},
+		{http.MethodPost, "/api/v1/nodes/maint-node/apps/demo/rollback", `{"revision":"snap-1"}`},
+		{http.MethodPost, "/api/v1/benchmarks", `{"node_id":"maint-node","app_id":"demo","instance_id":"1"}`},
+	}
+	for _, tc := range blockedCalls {
+		resp := doReq(tc.method, tc.path, tc.body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("%s %s during maintenance: expected 409, got %d", tc.method, tc.path, resp.StatusCode)
+		}
+	}
+
+	// Stopping an instance and saving config without apply remain allowed
+	stopResp := doReq(http.MethodPost, "/api/v1/nodes/maint-node/apps/demo/instances/1/stop?sync=true", `{}`)
+	_ = stopResp.Body.Close()
+	if stopResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected stop during maintenance to succeed (200), got %d", stopResp.StatusCode)
+	}
+	cfgResp := doReq(http.MethodPatch, "/api/v1/nodes/maint-node/apps/demo/instances/1/config", `{"updates":{"SVC_PORT":"8001"},"apply":false}`)
+	_ = cfgResp.Body.Close()
+	if cfgResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected config save without apply during maintenance to succeed (200), got %d", cfgResp.StatusCode)
+	}
+}
+
+func TestSelfServiceChangePasswordAndLastAdminGuard(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "authpwd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+	adminUser, err := st.GetUserByUsername("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewerUser, err := st.CreateUser("viewer1", "viewer-pass-1", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginAs := func(username, password string) (int, string) {
+		resp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+			strings.NewReader(fmt.Sprintf(`{"username":%q,"password":%q}`, username, password)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var doc struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&doc)
+		return resp.StatusCode, doc.Token
+	}
+
+	code, adminTok := loginAs("admin", "admin-pass-123")
+	if code != http.StatusOK {
+		t.Fatalf("admin login failed: %d", code)
+	}
+	code, viewerTok := loginAs("viewer1", "viewer-pass-1")
+	if code != http.StatusOK {
+		t.Fatalf("viewer login failed: %d", code)
+	}
+
+	// Admin cannot disable or demote the last active admin
+	reqDisable, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/users/"+adminUser.ID, strings.NewReader(`{"disabled":true}`))
+	reqDisable.Header.Set("Authorization", "Bearer "+adminTok)
+	reqDisable.Header.Set("Content-Type", "application/json")
+	respDisable, err := http.DefaultClient.Do(reqDisable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respDisable.Body.Close()
+	if respDisable.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 disabling last active admin, got %d", respDisable.StatusCode)
+	}
+
+	// Viewer can self-service change their own password
+	reqPwd, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/auth/password",
+		strings.NewReader(`{"old_password":"viewer-pass-1","new_password":"viewer-pass-2"}`))
+	reqPwd.Header.Set("Authorization", "Bearer "+viewerTok)
+	reqPwd.Header.Set("Content-Type", "application/json")
+	respPwd, err := http.DefaultClient.Do(reqPwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respPwd.Body.Close()
+	if respPwd.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 changing own password as viewer (%s), got %d", viewerUser.ID, respPwd.StatusCode)
+	}
+
+	if oldCode, _ := loginAs("viewer1", "viewer-pass-1"); oldCode != http.StatusUnauthorized {
+		t.Fatalf("expected old password login to fail with 401, got %d", oldCode)
+	}
+	if newCode, _ := loginAs("viewer1", "viewer-pass-2"); newCode != http.StatusOK {
+		t.Fatalf("expected new password login to succeed with 200, got %d", newCode)
+	}
+}
+
+func TestAsyncDeployTaskPartialFailureAndPreflightRoutes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "async-deploy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	cnResp := doReq(http.MethodPost, "/api/v1/nodes", `{"id":"dep-node","ssh_host":"10.0.0.30"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "dep-node")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	var inst3Calls int32
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("/agent/v1/preflight/deploy", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.PreflightResponse{
+			OK: true,
+			Instances: []protocol.PreflightInstanceReport{
+				{InstanceID: "1", Ref: "qwen-multi#1", OK: true},
+				{InstanceID: "2", Ref: "qwen-multi#2", OK: true},
+				{InstanceID: "3", Ref: "qwen-multi#3", OK: true},
+			},
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true, Message: "written"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]protocol.AppSummary{})
+	})
+	agentMux.HandleFunc("/agent/v1/apps/qwen-multi/instances/1/start", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true, Message: "started 1"})
+	})
+	agentMux.HandleFunc("/agent/v1/apps/qwen-multi/instances/2/start", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "container qwen-multi-2 exited during startup"})
+	})
+	agentMux.HandleFunc("/agent/v1/apps/qwen-multi/instances/3/start", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&inst3Calls, 1)
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true})
+	})
+	go func() { _ = http.Serve(agentSess, agentMux) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("dep-node") {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 1. Preflight deploy proxy route
+	pfResp := doReq(http.MethodPost, "/api/v1/nodes/dep-node/preflight/deploy", `{"app_id":"qwen-multi","service_yaml":"id: qwen-multi","compose_yaml":"services: {}"}`)
+	var pfDoc protocol.PreflightResponse
+	_ = json.NewDecoder(pfResp.Body).Decode(&pfDoc)
+	_ = pfResp.Body.Close()
+	if pfResp.StatusCode != http.StatusOK || !pfDoc.OK || len(pfDoc.Instances) != 3 {
+		t.Fatalf("unexpected preflight deploy response: status=%d doc=%+v", pfResp.StatusCode, pfDoc)
+	}
+
+	// 2. Async deploy with 3 instances where #2 fails -> #1 ready, #2 failed, #3 skipped
+	depResp := doReq(http.MethodPost, "/api/v1/nodes/dep-node/apps?async=true", `{
+		"app_id":"qwen-multi",
+		"app_name":"Qwen Multi",
+		"service_yaml":"id: qwen-multi\nmulti_instance: true",
+		"compose_yaml":"services: {}",
+		"instances":[
+			{"SVC_INSTANCE_ID":"1","SVC_PORT":"8001"},
+			{"SVC_INSTANCE_ID":"2","SVC_PORT":"8002"},
+			{"SVC_INSTANCE_ID":"3","SVC_PORT":"8003"}
+		],
+		"start":true
+	}`)
+	var task store.Task
+	_ = json.NewDecoder(depResp.Body).Decode(&task)
+	_ = depResp.Body.Close()
+	if depResp.StatusCode != http.StatusAccepted || task.ID == "" {
+		t.Fatalf("expected 202 task for async deploy, got status=%d task=%+v", depResp.StatusCode, task)
+	}
+
+	pollDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(pollDeadline) {
+		gResp := doReq(http.MethodGet, "/api/v1/tasks/"+task.ID, "")
+		_ = json.NewDecoder(gResp.Body).Decode(&task)
+		_ = gResp.Body.Close()
+		if task.Status != "running" && task.Status != "pending" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if task.Status != "failed" {
+		t.Fatalf("expected failed deploy task, got status=%s (%+v)", task.Status, task)
+	}
+	var prog protocol.AppTaskProgress
+	if err := json.Unmarshal([]byte(task.ResultJSON), &prog); err != nil {
+		t.Fatalf("unmarshal task result_json: %v", err)
+	}
+	if len(prog.Instances) != 3 ||
+		prog.Instances[0].Status != "ready" ||
+		prog.Instances[1].Status != "failed" ||
+		prog.Instances[2].Status != "skipped" {
+		t.Fatalf("unexpected per-instance deploy progress: %+v", prog)
+	}
+	if atomic.LoadInt32(&inst3Calls) != 0 {
+		t.Fatalf("expected instance #3 not started after #2 failed, got %d calls", inst3Calls)
+	}
+}
+
+func TestAsyncRollbackTaskProgressAndPreflightRoute(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "async-rb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	cnResp := doReq(http.MethodPost, "/api/v1/nodes", `{"id":"rb-node","ssh_host":"10.0.0.31"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "rb-node")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("/agent/v1/apps/demo-rb/rollback/preflight", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.RollbackPreflightResponse{
+			OK:                true,
+			Revision:          "v1-snap",
+			StopInstances:     []string{"2"},
+			RecreateInstances: []string{"1"},
+			Instances:         []protocol.PreflightInstanceReport{{InstanceID: "1", Ref: "demo-rb#1", OK: true}},
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/apps/demo-rb/rollback", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.RollbackRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !req.SkipRecreate {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "expected skip_recreate=true"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{
+			OK:                true,
+			SnapshotTag:       "pre-rollback-1",
+			StoppedInstances:  []string{"2"},
+			RestoredInstances: []string{"1"},
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/apps/demo-rb/instances/1/recreate", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true, Message: "recreated demo-rb#1"})
+	})
+	agentMux.HandleFunc("/agent/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]protocol.AppSummary{})
+	})
+	go func() { _ = http.Serve(agentSess, agentMux) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("rb-node") {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 1. Preflight rollback proxy route
+	pfResp := doReq(http.MethodPost, "/api/v1/nodes/rb-node/apps/demo-rb/rollback/preflight", `{"revision":"v1-snap"}`)
+	var pfDoc protocol.RollbackPreflightResponse
+	_ = json.NewDecoder(pfResp.Body).Decode(&pfDoc)
+	_ = pfResp.Body.Close()
+	if pfResp.StatusCode != http.StatusOK || !pfDoc.OK || len(pfDoc.StopInstances) != 1 || pfDoc.StopInstances[0] != "2" {
+		t.Fatalf("unexpected rollback preflight response: status=%d doc=%+v", pfResp.StatusCode, pfDoc)
+	}
+
+	// 2. Async rollback tracks snapshot_tag, stopped_instances, and recreated instances
+	rbResp := doReq(http.MethodPost, "/api/v1/nodes/rb-node/apps/demo-rb/rollback?async=true", `{"revision":"v1-snap"}`)
+	var task store.Task
+	_ = json.NewDecoder(rbResp.Body).Decode(&task)
+	_ = rbResp.Body.Close()
+	if rbResp.StatusCode != http.StatusAccepted || task.ID == "" {
+		t.Fatalf("expected 202 task for async rollback, got status=%d task=%+v", rbResp.StatusCode, task)
+	}
+
+	pollDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(pollDeadline) {
+		gResp := doReq(http.MethodGet, "/api/v1/tasks/"+task.ID, "")
+		_ = json.NewDecoder(gResp.Body).Decode(&task)
+		_ = gResp.Body.Close()
+		if task.Status != "running" && task.Status != "pending" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if task.Status != "succeeded" {
+		t.Fatalf("expected succeeded rollback task, got status=%s (%+v)", task.Status, task)
+	}
+	var prog protocol.AppTaskProgress
+	if err := json.Unmarshal([]byte(task.ResultJSON), &prog); err != nil {
+		t.Fatalf("unmarshal rollback result_json: %v", err)
+	}
+	if prog.SnapshotTag != "pre-rollback-1" ||
+		len(prog.StoppedInstances) != 1 || prog.StoppedInstances[0] != "2" ||
+		len(prog.Instances) != 1 || prog.Instances[0].Status != "ready" {
+		t.Fatalf("unexpected rollback task progress: %+v", prog)
+	}
+}
+
+func TestArchiveAndRestoreProxyRoutes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureAdminUser("admin", "admin-pass-123"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New()
+	svc := service.New(st, h)
+	auth := NewAuthManager("test-jwt-secret", time.Hour, st)
+	ts := httptest.NewServer(NewRouter(svc, auth))
+	defer ts.Close()
+
+	loginResp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"admin","password":"admin-pass-123"}`))
+	if err != nil || loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginDoc struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginDoc)
+	_ = loginResp.Body.Close()
+
+	doReq := func(method, path, body string) *http.Response {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+loginDoc.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	cnResp := doReq(http.MethodPost, "/api/v1/nodes", `{"id":"arc-node","ssh_host":"10.0.0.40"}`)
+	var nodeDoc struct {
+		AgentToken string `json:"agent_token"`
+	}
+	_ = json.NewDecoder(cnResp.Body).Decode(&nodeDoc)
+	_ = cnResp.Body.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/agent/connect"
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+nodeDoc.AgentToken)
+	hdr.Set("X-Node-ID", "arc-node")
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentSess, err := tunnel.NewServerSession(wsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSess.Close()
+
+	agentMux := http.NewServeMux()
+	agentMux.HandleFunc("/agent/v1/apps/old-llm/archive", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ArchiveAppResponse{
+			OK:               true,
+			ArchiveID:        "old-llm-20261130-020000",
+			AppID:            "old-llm",
+			StoppedInstances: []string{"1"},
+			Message:          "archived",
+		})
+	})
+	agentMux.HandleFunc("/agent/v1/archives", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]protocol.ArchivedAppInfo{{
+			ArchiveID:      "old-llm-20261130-020000",
+			AppID:          "old-llm",
+			Name:           "Old LLM",
+			InstancesCount: 1,
+		}})
+	})
+	agentMux.HandleFunc("/agent/v1/archives/old-llm-20261130-020000/restore", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{OK: true, Message: "restored"})
+	})
+	agentMux.HandleFunc("/agent/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]protocol.AppSummary{})
+	})
+	go func() { _ = http.Serve(agentSess, agentMux) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.IsOnline("arc-node") {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Put node in maintenance mode: archive stays allowed, restore is blocked (409)
+	pResp := doReq(http.MethodPatch, "/api/v1/nodes/arc-node", `{"status":"maintenance"}`)
+	_ = pResp.Body.Close()
+
+	arcResp := doReq(http.MethodPost, "/api/v1/nodes/arc-node/apps/old-llm/archive", `{"stop_running":true,"note":"retire"}`)
+	var arcDoc protocol.ArchiveAppResponse
+	_ = json.NewDecoder(arcResp.Body).Decode(&arcDoc)
+	_ = arcResp.Body.Close()
+	if arcResp.StatusCode != http.StatusOK || arcDoc.ArchiveID != "old-llm-20261130-020000" {
+		t.Fatalf("expected 200 archive during maintenance, got status=%d doc=%+v", arcResp.StatusCode, arcDoc)
+	}
+
+	listResp := doReq(http.MethodGet, "/api/v1/nodes/arc-node/archives", "")
+	var listDoc []protocol.ArchivedAppInfo
+	_ = json.NewDecoder(listResp.Body).Decode(&listDoc)
+	_ = listResp.Body.Close()
+	if listResp.StatusCode != http.StatusOK || len(listDoc) != 1 {
+		t.Fatalf("expected 1 archive item, got status=%d doc=%+v", listResp.StatusCode, listDoc)
+	}
+
+	blockedRestore := doReq(http.MethodPost, "/api/v1/nodes/arc-node/archives/old-llm-20261130-020000/restore", "")
+	_ = blockedRestore.Body.Close()
+	if blockedRestore.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 restoring archive during maintenance, got %d", blockedRestore.StatusCode)
+	}
+
+	pOnline := doReq(http.MethodPatch, "/api/v1/nodes/arc-node", `{"status":"online"}`)
+	_ = pOnline.Body.Close()
+
+	restResp := doReq(http.MethodPost, "/api/v1/nodes/arc-node/archives/old-llm-20261130-020000/restore", "")
+	_ = restResp.Body.Close()
+	if restResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 restoring archive when online, got %d", restResp.StatusCode)
+	}
+
+	logs, _ := st.ListAuditLogs(20)
+	var hasArchive, hasRestore bool
+	for _, l := range logs {
+		if l.Action == "app.archive" && l.TargetID == "arc-node/old-llm" {
+			hasArchive = true
+		}
+		if l.Action == "app.archive.restore" && l.TargetID == "arc-node/old-llm-20261130-020000" {
+			hasRestore = true
+		}
+	}
+	if !hasArchive || !hasRestore {
+		t.Fatalf("missing audit logs: archive=%v restore=%v", hasArchive, hasRestore)
+	}
+}

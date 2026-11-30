@@ -63,6 +63,15 @@ func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
 		writeJSON(w, http.StatusOK, list)
 	})
 
+	r.Post("/agent/v1/preflight/deploy", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.DeployAppRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, mgr.PreflightDeploy(r.Context(), req))
+	})
+
 	r.Post("/agent/v1/apps", func(w http.ResponseWriter, r *http.Request) {
 		var req protocol.DeployAppRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -93,6 +102,16 @@ func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
 
 	r.Get("/agent/v1/apps/{appID}/instances/{instID}/validate", func(w http.ResponseWriter, r *http.Request) {
 		res := mgr.ValidateInstance(r.Context(), chi.URLParam(r, "appID"), chi.URLParam(r, "instID"))
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	r.Post("/agent/v1/apps/{appID}/instances/{instID}/preflight", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.InstancePreflightRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res := mgr.PreflightInstance(r.Context(), chi.URLParam(r, "appID"), chi.URLParam(r, "instID"), req)
 		writeJSON(w, http.StatusOK, res)
 	})
 
@@ -189,6 +208,16 @@ func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
 		writeJSON(w, http.StatusOK, list)
 	})
 
+	r.Post("/agent/v1/apps/{appID}/rollback/preflight", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.RollbackRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res := mgr.PreflightRollback(r.Context(), chi.URLParam(r, "appID"), req)
+		writeJSON(w, http.StatusOK, res)
+	})
+
 	r.Post("/agent/v1/apps/{appID}/rollback", func(w http.ResponseWriter, r *http.Request) {
 		var req protocol.RollbackRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -196,6 +225,35 @@ func NewRouter(mgr *apps.Manager, benchRunner *bench.Runner) http.Handler {
 			return
 		}
 		resp, err := mgr.Rollback(r.Context(), chi.URLParam(r, "appID"), req)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	r.Get("/agent/v1/archives", func(w http.ResponseWriter, r *http.Request) {
+		list, err := mgr.ListArchives()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+	})
+
+	r.Post("/agent/v1/apps/{appID}/archive", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.ArchiveAppRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		resp, err := mgr.ArchiveApp(r.Context(), chi.URLParam(r, "appID"), req)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	r.Post("/agent/v1/archives/{archiveID}/restore", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := mgr.RestoreArchive(r.Context(), chi.URLParam(r, "archiveID"))
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return

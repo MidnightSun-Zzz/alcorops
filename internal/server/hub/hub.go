@@ -20,17 +20,19 @@ type nodeEntry struct {
 }
 
 type Hub struct {
-	mu          sync.RWMutex
-	conns       map[string]*nodeEntry
-	snapshots   map[string]protocol.HeartbeatPayload
-	subscribers map[chan struct{}]struct{}
+	mu            sync.RWMutex
+	conns         map[string]*nodeEntry
+	snapshots     map[string]protocol.HeartbeatPayload
+	lastHeartbeat map[string]time.Time
+	subscribers   map[chan struct{}]struct{}
 }
 
 func New() *Hub {
 	return &Hub{
-		conns:       make(map[string]*nodeEntry),
-		snapshots:   make(map[string]protocol.HeartbeatPayload),
-		subscribers: make(map[chan struct{}]struct{}),
+		conns:         make(map[string]*nodeEntry),
+		snapshots:     make(map[string]protocol.HeartbeatPayload),
+		lastHeartbeat: make(map[string]time.Time),
+		subscribers:   make(map[chan struct{}]struct{}),
 	}
 }
 
@@ -71,6 +73,10 @@ func (h *Hub) Attach(nodeID string, sess *yamux.Session, onHeartbeat func(protoc
 		hb.NodeID = nodeID
 		h.mu.Lock()
 		h.snapshots[nodeID] = hb
+		if h.lastHeartbeat == nil {
+			h.lastHeartbeat = make(map[string]time.Time)
+		}
+		h.lastHeartbeat[nodeID] = time.Now().UTC()
 		h.mu.Unlock()
 		if onHeartbeat != nil {
 			onHeartbeat(hb)
@@ -120,6 +126,12 @@ func (h *Hub) Snapshot(nodeID string) (protocol.HeartbeatPayload, bool) {
 	defer h.mu.RUnlock()
 	s, ok := h.snapshots[nodeID]
 	return s, ok
+}
+
+func (h *Hub) LastHeartbeatAt(nodeID string) time.Time {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.lastHeartbeat[nodeID]
 }
 
 func (h *Hub) AllSnapshots() map[string]protocol.HeartbeatPayload {

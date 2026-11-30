@@ -26,10 +26,14 @@ import (
 )
 
 type Manager struct {
-	AppsRoot   string
-	ModelsRoot string
-	Docker     *agentdocker.Client
-	Prober     accel.Prober
+	AppsRoot     string
+	ModelsRoot   string
+	Docker       *agentdocker.Client
+	Prober       accel.Prober
+	stopFn       func(ctx context.Context, appID, instID string, req protocol.ActionRequest) (protocol.ActionResponse, error)
+	recreateFn   func(ctx context.Context, appID, instID string, req protocol.ActionRequest) (protocol.ActionResponse, error)
+	portInUseFn  func(string) bool
+	inspectAllFn func(context.Context) (map[string]types.ContainerJSON, error)
 }
 
 func NewManager(appsRoot, modelsRoot string, dockerCli *agentdocker.Client, prober accel.Prober) *Manager {
@@ -208,15 +212,23 @@ func (m *Manager) ResolveInstance(appID, instID string) (*InstanceSpec, error) {
 }
 
 func (m *Manager) HardwareWithOwners(ctx context.Context) (protocol.HardwareSnapshot, error) {
+	var containers map[string]types.ContainerJSON
+	if m.Docker != nil {
+		var derr error
+		containers, derr = m.Docker.InspectAll(ctx)
+		if derr != nil {
+			containers = nil
+		}
+	}
+	return m.hardwareWithOwners(ctx, containers)
+}
+
+func (m *Manager) hardwareWithOwners(ctx context.Context, containers map[string]types.ContainerJSON) (protocol.HardwareSnapshot, error) {
 	snap, err := m.Prober.Probe(ctx)
 	if err != nil {
 		return snap, err
 	}
-	if m.Docker == nil {
-		return snap, nil
-	}
-	containers, derr := m.Docker.InspectAll(ctx)
-	if derr != nil {
+	if len(containers) == 0 {
 		return snap, nil
 	}
 	owners := make(map[int][]string)
@@ -244,13 +256,31 @@ func (m *Manager) HardwareWithOwners(ctx context.Context) (protocol.HardwareSnap
 }
 
 func (m *Manager) DiscoverApps(ctx context.Context) ([]protocol.AppSummary, error) {
-	dirs, manifests, err := m.loadAppDirs()
-	if err != nil {
-		return nil, err
-	}
 	var containers map[string]types.ContainerJSON
 	if m.Docker != nil {
 		containers, _ = m.Docker.InspectAll(ctx)
+	}
+	return m.discoverApps(containers)
+}
+
+func (m *Manager) CollectHeartbeat(ctx context.Context) (protocol.HardwareSnapshot, []protocol.AppSummary, error, error) {
+	var containers map[string]types.ContainerJSON
+	if m.Docker != nil {
+		var derr error
+		containers, derr = m.Docker.InspectAll(ctx)
+		if derr != nil {
+			containers = nil
+		}
+	}
+	hw, hwErr := m.hardwareWithOwners(ctx, containers)
+	appList, appErr := m.discoverApps(containers)
+	return hw, appList, hwErr, appErr
+}
+
+func (m *Manager) discoverApps(containers map[string]types.ContainerJSON) ([]protocol.AppSummary, error) {
+	dirs, manifests, err := m.loadAppDirs()
+	if err != nil {
+		return nil, err
 	}
 	if containers == nil {
 		containers = map[string]types.ContainerJSON{}
@@ -387,6 +417,91 @@ func portInUse(portStr string) bool {
 		return true
 	}
 	return false
+}
+
+func (m *Manager) checkPortInUse(portStr string) bool {
+	if m.portInUseFn != nil {
+		return m.portInUseFn(portStr)
+	}
+	return portInUse(portStr)
+}
+
+func (m *Manager) inspectAllContainers(ctx context.Context) (map[string]types.ContainerJSON, error) {
+	if m.inspectAllFn != nil {
+		return m.inspectAllFn(ctx)
+	}
+	if m.Docker != nil {
+		return m.Docker.InspectAll(ctx)
+	}
+	return nil, nil
+}
+
+func containerOwnedPorts(info types.ContainerJSON) []string {
+	var ports []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			ports = append(ports, p)
+		}
+	}
+	if info.Config != nil && info.Config.Labels != nil {
+		add(info.Config.Labels["alcorops.port"])
+	}
+	if info.NetworkSettings != nil {
+		for _, bindings := range info.NetworkSettings.Ports {
+			for _, b := range bindings {
+				add(b.HostPort)
+			}
+		}
+	}
+	return ports
+}
+
+func containerUsesPort(info types.ContainerJSON, port string) bool {
+	if info.Config != nil && info.Config.Labels != nil && strings.TrimSpace(info.Config.Labels["alcorops.port"]) == port {
+		return true
+	}
+	if info.NetworkSettings != nil {
+		for _, bindings := range info.NetworkSettings.Ports {
+			for _, b := range bindings {
+				if strings.TrimSpace(b.HostPort) == port {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (m *Manager) isPortOccupiedByOther(port string, myNames map[string]bool, containers map[string]types.ContainerJSON) (bool, string) {
+	return m.isPortOccupiedWithFreed(port, myNames, containers, nil)
+}
+
+func (m *Manager) isPortOccupiedWithFreed(port string, myNames map[string]bool, containers map[string]types.ContainerJSON, freedPorts map[string]bool) (bool, string) {
+	port = strings.TrimSpace(port)
+	if port == "" {
+		return false, ""
+	}
+	selfOwnsPort := false
+	for cname, info := range containers {
+		if !isContainerActive(info) {
+			continue
+		}
+		if !containerUsesPort(info, port) {
+			continue
+		}
+		if myNames[cname] {
+			selfOwnsPort = true
+			continue
+		}
+		return true, cname
+	}
+	if !selfOwnsPort && !freedPorts[port] && m.checkPortInUse(port) {
+		return true, "host"
+	}
+	return false, ""
 }
 
 func (m *Manager) loadPreStartHook(ctx context.Context, inst *InstanceSpec) (map[string]string, error) {
@@ -816,11 +931,36 @@ func (m *Manager) Recreate(ctx context.Context, appID, instID string, req protoc
 		return protocol.ActionResponse{}, fmt.Errorf("validation failed: %s", strings.Join(val.Errors, "; "))
 	}
 
+	myNames := make(map[string]bool)
+	for _, n := range inst.ContainerNames() {
+		myNames[n] = true
+	}
+	containers, err := m.inspectAllContainers(ctx)
+	if err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("inspect containers before recreate: %w", err)
+	}
+	if occupied, owner := m.isPortOccupiedByOther(inst.Port(), myNames, containers); occupied {
+		return protocol.ActionResponse{}, fmt.Errorf("port %s is already occupied (%s)", inst.Port(), owner)
+	}
+
+	var inspectFn func(context.Context) (map[string]types.ContainerJSON, error)
+	if m.inspectAllFn != nil || m.Docker != nil {
+		inspectFn = m.inspectAllContainers
+	}
+	stopFn := m.Stop
+	if m.stopFn != nil {
+		stopFn = m.stopFn
+	}
+	conflicts, stoppedConflicts, err := resolveCardConflicts(ctx, inst, req.StopConflicts, inspectFn, stopFn)
+	if err != nil {
+		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
+	}
+
 	var snapTag string
 	if m.Docker != nil {
 		if info, exists, _ := m.Docker.InspectOne(ctx, inst.PrimaryContainer()); exists {
 			if info.Config == nil || info.Config.Labels == nil || info.Config.Labels["alcorops.managed"] != "true" {
-				return protocol.ActionResponse{}, fmt.Errorf("refusing to recreate over unmanaged legacy container %s", inst.PrimaryContainer())
+				return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, fmt.Errorf("refusing to recreate over unmanaged legacy container %s", inst.PrimaryContainer())
 			}
 			drifts := detectDrift(inst, &info)
 			needSnap := req.Snapshot
@@ -835,33 +975,39 @@ func (m *Manager) Recreate(ctx context.Context, appID, instID string, req protoc
 				if oldVer == "" {
 					oldVer = "prev"
 				}
-				if tag, serr := m.SaveRevision(inst.AppDir, oldVer); serr == nil {
-					snapTag = tag
+				tag, serr := m.SaveRevision(inst.AppDir, oldVer)
+				if serr != nil {
+					return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, fmt.Errorf("save revision before recreate: %w", serr)
 				}
-			}
-		} else if req.Snapshot {
-			if tag, serr := m.SaveRevision(inst.AppDir, inst.Version()); serr == nil {
 				snapTag = tag
 			}
+		} else if req.Snapshot {
+			tag, serr := m.SaveRevision(inst.AppDir, inst.Version())
+			if serr != nil {
+				return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, fmt.Errorf("save revision before recreate: %w", serr)
+			}
+			snapTag = tag
 		}
 	}
 
 	extraEnv, err := m.loadPreStartHook(ctx, inst)
 	if err != nil {
-		return protocol.ActionResponse{}, err
+		return protocol.ActionResponse{Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 	}
 	if _, err := m.runCompose(ctx, inst, extraEnv, "up", "-d", "--force-recreate", "--remove-orphans", "--pull", "never"); err != nil {
-		return protocol.ActionResponse{SnapshotTag: snapTag}, err
+		return protocol.ActionResponse{SnapshotTag: snapTag, Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 	}
 	if !req.NoWait {
 		if err := m.waitHealthy(ctx, inst); err != nil {
-			return protocol.ActionResponse{SnapshotTag: snapTag}, err
+			return protocol.ActionResponse{SnapshotTag: snapTag, Conflicts: conflicts, StoppedConflicts: stoppedConflicts}, err
 		}
 	}
 	return protocol.ActionResponse{
-		OK:          true,
-		Message:     fmt.Sprintf("recreated %s", inst.Ref()),
-		SnapshotTag: snapTag,
+		OK:               true,
+		Message:          fmt.Sprintf("recreated %s", inst.Ref()),
+		SnapshotTag:      snapTag,
+		Conflicts:        conflicts,
+		StoppedConflicts: stoppedConflicts,
 	}, nil
 }
 
@@ -897,6 +1043,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, appID, instID string, req pr
 		}
 	}
 
+	prevEnvMasked := manifest.MaskEnv(inst.Env)
 	var snapTag string
 	if req.Snapshot {
 		tag, err := m.SaveRevision(inst.AppDir, inst.Version())
@@ -917,6 +1064,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, appID, instID string, req pr
 		EnvMasked:   manifest.MaskEnv(updatedEnv),
 		SnapshotTag: snapTag,
 		Message:     fmt.Sprintf("saved config for %s (pending recreate)", inst.Ref()),
+	}
+	if snapTag != "" {
+		resp.SnapshotEnvMasked = prevEnvMasked
 	}
 	if req.Apply {
 		actResp, err := m.Recreate(ctx, appID, instID, protocol.ActionRequest{
@@ -1042,30 +1192,77 @@ func (m *Manager) SaveRevision(appDir, label string) (string, error) {
 		tag = "snap"
 	}
 	tag = strings.ReplaceAll(tag, "/", "_")
-	revName := fmt.Sprintf("%s-%s", tag, ts)
-	revDir := filepath.Join(appDir, ".revisions", revName)
+
+	revisionsRoot := filepath.Join(appDir, ".revisions")
+	if err := os.MkdirAll(revisionsRoot, 0o755); err != nil {
+		return "", err
+	}
+	baseName := fmt.Sprintf("%s-%s", tag, ts)
+	var revName, revDir string
+	for seq := 0; ; seq++ {
+		cand := baseName
+		if seq > 0 {
+			cand = fmt.Sprintf("%s-%02d", baseName, seq)
+		}
+		candDir := filepath.Join(revisionsRoot, cand)
+		err := os.Mkdir(candDir, 0o755)
+		if err == nil {
+			revName = cand
+			revDir = candDir
+			break
+		}
+		if os.IsExist(err) {
+			continue
+		}
+		return "", err
+	}
+
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(revDir)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Join(revDir, "instances"), 0o755); err != nil {
 		return "", err
 	}
+
 	for _, fname := range []string{"service.yaml", "compose.yaml"} {
 		src := filepath.Join(appDir, fname)
-		if data, err := os.ReadFile(src); err == nil {
-			_ = os.WriteFile(filepath.Join(revDir, fname), data, 0o644)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", fmt.Errorf("read %s for snapshot: %w", fname, err)
+		}
+		if err := os.WriteFile(filepath.Join(revDir, fname), data, 0o644); err != nil {
+			return "", fmt.Errorf("write %s snapshot: %w", fname, err)
 		}
 	}
-	if entries, err := os.ReadDir(filepath.Join(appDir, "instances")); err == nil {
+	entries, err := os.ReadDir(filepath.Join(appDir, "instances"))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("read instances dir for snapshot: %w", err)
+		}
+	} else {
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".env") {
 				continue
 			}
-			if data, err := os.ReadFile(filepath.Join(appDir, "instances", e.Name())); err == nil {
-				_ = os.WriteFile(filepath.Join(revDir, "instances", e.Name()), data, 0o600)
+			data, err := os.ReadFile(filepath.Join(appDir, "instances", e.Name()))
+			if err != nil {
+				return "", fmt.Errorf("read instance %s for snapshot: %w", e.Name(), err)
+			}
+			if err := os.WriteFile(filepath.Join(revDir, "instances", e.Name()), data, 0o600); err != nil {
+				return "", fmt.Errorf("write instance %s snapshot: %w", e.Name(), err)
 			}
 		}
 	}
 	if err := copyDirIfExists(filepath.Join(appDir, "config"), filepath.Join(revDir, "config")); err != nil {
 		return "", err
 	}
+	committed = true
 	return revName, nil
 }
 
@@ -1122,67 +1319,167 @@ func (m *Manager) Rollback(ctx context.Context, appID string, req protocol.Rollb
 		return protocol.ActionResponse{}, fmt.Errorf("revision %q not found", req.Revision)
 	}
 
+	// Run full rollback preflight (model dir, offline image, compose config, ports, card conflicts)
+	// before saving pre-rollback snapshot, stopping removed instances, or modifying any files.
+	pf := m.PreflightRollback(ctx, appID, req)
+	if !pf.OK {
+		errs := append([]string(nil), pf.Errors...)
+		for _, instRep := range pf.Instances {
+			for _, e := range instRep.Errors {
+				errs = append(errs, fmt.Sprintf("%s: %s", instRep.Ref, e))
+			}
+		}
+		if len(errs) == 0 {
+			errs = append(errs, "unknown rollback preflight error")
+		}
+		return protocol.ActionResponse{}, fmt.Errorf("rollback preflight failed: %s", strings.Join(errs, "; "))
+	}
+
+	// Pre-validate target revision files before modifying live app state.
+	srcServiceBytes, err := os.ReadFile(filepath.Join(srcDir, "service.yaml"))
+	if err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("revision %q missing service.yaml: %w", req.Revision, err)
+	}
+	if _, err := manifest.ParseServiceYAML(srcServiceBytes); err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("revision %q invalid service.yaml: %w", req.Revision, err)
+	}
+	srcComposeBytes, err := os.ReadFile(filepath.Join(srcDir, "compose.yaml"))
+	if err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("revision %q missing compose.yaml: %w", req.Revision, err)
+	}
+
+	srcInstDir := filepath.Join(srcDir, "instances")
+	entries, err := os.ReadDir(srcInstDir)
+	if err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("revision %q missing instances: %w", req.Revision, err)
+	}
+	targetInstIDs := make(map[string]bool)
+	targetEnvData := make(map[string][]byte)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".env") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(srcInstDir, e.Name()))
+		if err != nil {
+			return protocol.ActionResponse{}, fmt.Errorf("read revision instance %s: %w", e.Name(), err)
+		}
+		targetEnvData[e.Name()] = data
+		targetInstIDs[strings.TrimSuffix(e.Name(), ".env")] = true
+	}
+	if len(targetEnvData) == 0 {
+		return protocol.ActionResponse{}, fmt.Errorf("revision %q has no instance configs", req.Revision)
+	}
+
+	// Load current live instances before modifying files so removed instances can be stopped cleanly.
+	var removedInsts []*InstanceSpec
+	if curSM, err := manifest.LoadServiceYAML(filepath.Join(appDir, "service.yaml")); err == nil {
+		if curInsts, err := m.loadInstances(appDir, curSM); err == nil {
+			for _, inst := range curInsts {
+				if !targetInstIDs[inst.InstanceID] {
+					removedInsts = append(removedInsts, inst)
+				}
+			}
+		}
+	}
+
 	preTag, err := m.SaveRevision(appDir, "pre-rollback")
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
-	for _, fname := range []string{"service.yaml", "compose.yaml"} {
-		if data, err := os.ReadFile(filepath.Join(srcDir, fname)); err == nil {
-			if err := os.WriteFile(filepath.Join(appDir, fname), data, 0o644); err != nil {
-				return protocol.ActionResponse{}, err
-			}
+
+	// Stop and remove containers for instances that do not exist in the target snapshot
+	// while their live .env and compose.yaml are still intact on disk.
+	stoppedIDs := make([]string, 0, len(removedInsts))
+	for _, inst := range removedInsts {
+		var stopErr error
+		if m.stopFn != nil {
+			_, stopErr = m.stopFn(ctx, appID, inst.InstanceID, protocol.ActionRequest{Remove: true})
+		} else if m.Docker != nil {
+			_, stopErr = m.Stop(ctx, appID, inst.InstanceID, protocol.ActionRequest{Remove: true})
 		}
+		if stopErr != nil {
+			return protocol.ActionResponse{SnapshotTag: preTag}, fmt.Errorf("stop removed instance %s#%s before rollback: %w", appID, inst.InstanceID, stopErr)
+		}
+		stoppedIDs = append(stoppedIDs, inst.InstanceID)
 	}
-	srcInstDir := filepath.Join(srcDir, "instances")
+
+	if err := os.WriteFile(filepath.Join(appDir, "service.yaml"), srcServiceBytes, 0o644); err != nil {
+		return protocol.ActionResponse{SnapshotTag: preTag}, err
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "compose.yaml"), srcComposeBytes, 0o644); err != nil {
+		return protocol.ActionResponse{SnapshotTag: preTag}, err
+	}
+
 	dstInstDir := filepath.Join(appDir, "instances")
-	if entries, err := os.ReadDir(srcInstDir); err == nil {
-		if oldEntries, err := os.ReadDir(dstInstDir); err == nil {
-			for _, oe := range oldEntries {
-				if strings.HasSuffix(oe.Name(), ".env") {
-					_ = os.Remove(filepath.Join(dstInstDir, oe.Name()))
+	if err := os.MkdirAll(dstInstDir, 0o755); err != nil {
+		return protocol.ActionResponse{SnapshotTag: preTag}, err
+	}
+	if oldEntries, err := os.ReadDir(dstInstDir); err == nil {
+		for _, oe := range oldEntries {
+			if strings.HasSuffix(oe.Name(), ".env") {
+				if _, keep := targetEnvData[oe.Name()]; !keep {
+					if rerr := os.Remove(filepath.Join(dstInstDir, oe.Name())); rerr != nil && !os.IsNotExist(rerr) {
+						return protocol.ActionResponse{SnapshotTag: preTag}, rerr
+					}
 				}
 			}
 		}
-		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".env") {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(srcInstDir, e.Name()))
-			if err != nil {
-				return protocol.ActionResponse{}, err
-			}
-			if err := os.WriteFile(filepath.Join(dstInstDir, e.Name()), data, 0o600); err != nil {
-				return protocol.ActionResponse{}, err
-			}
+	}
+	for fname, data := range targetEnvData {
+		if err := os.WriteFile(filepath.Join(dstInstDir, fname), data, 0o600); err != nil {
+			return protocol.ActionResponse{SnapshotTag: preTag}, err
 		}
 	}
 	if _, err := os.Stat(filepath.Join(srcDir, "config")); err == nil {
 		_ = os.RemoveAll(filepath.Join(appDir, "config"))
 		if err := copyDirIfExists(filepath.Join(srcDir, "config"), filepath.Join(appDir, "config")); err != nil {
-			return protocol.ActionResponse{}, err
+			return protocol.ActionResponse{SnapshotTag: preTag}, err
 		}
 	}
 
 	// Recreate all instances of this app
 	sm, err := manifest.LoadServiceYAML(filepath.Join(appDir, "service.yaml"))
 	if err != nil {
-		return protocol.ActionResponse{}, err
+		return protocol.ActionResponse{SnapshotTag: preTag}, err
 	}
 	insts, err := m.loadInstances(appDir, sm)
 	if err != nil {
-		return protocol.ActionResponse{}, err
+		return protocol.ActionResponse{SnapshotTag: preTag}, err
 	}
-	if m.Docker != nil {
-		for _, inst := range insts {
-			if _, err := m.Recreate(ctx, appID, inst.InstanceID, protocol.ActionRequest{Snapshot: false, NoWait: req.NoWait}); err != nil {
-				return protocol.ActionResponse{SnapshotTag: preTag}, err
-			}
+	restoredIDs := make([]string, 0, len(insts))
+	for _, inst := range insts {
+		restoredIDs = append(restoredIDs, inst.InstanceID)
+	}
+	if req.SkipRecreate {
+		return protocol.ActionResponse{
+			OK:                true,
+			Message:           fmt.Sprintf("restored %s files from %s", appID, req.Revision),
+			SnapshotTag:       preTag,
+			StoppedInstances:  stoppedIDs,
+			RestoredInstances: restoredIDs,
+		}, nil
+	}
+	for _, inst := range insts {
+		var recErr error
+		if m.recreateFn != nil {
+			_, recErr = m.recreateFn(ctx, appID, inst.InstanceID, protocol.ActionRequest{Snapshot: false, NoWait: req.NoWait})
+		} else if m.Docker != nil {
+			_, recErr = m.Recreate(ctx, appID, inst.InstanceID, protocol.ActionRequest{Snapshot: false, NoWait: req.NoWait})
+		}
+		if recErr != nil {
+			return protocol.ActionResponse{
+				SnapshotTag:       preTag,
+				StoppedInstances:  stoppedIDs,
+				RestoredInstances: restoredIDs,
+			}, recErr
 		}
 	}
 	return protocol.ActionResponse{
-		OK:          true,
-		Message:     fmt.Sprintf("rolled back %s to %s", appID, req.Revision),
-		SnapshotTag: preTag,
+		OK:                true,
+		Message:           fmt.Sprintf("rolled back %s to %s", appID, req.Revision),
+		SnapshotTag:       preTag,
+		StoppedInstances:  stoppedIDs,
+		RestoredInstances: restoredIDs,
 	}, nil
 }
 

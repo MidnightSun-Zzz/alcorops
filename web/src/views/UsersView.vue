@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { KeyRound, UserPlus, X } from 'lucide-vue-next'
 import * as api from '@/api/client'
 import type { User, UserRole } from '@/api/types'
@@ -20,6 +20,14 @@ const newUser = reactive({ username: '', password: '', role: 'operator' as UserR
 const resetPwdUser = ref<User | null>(null)
 const newPassword = ref('')
 const userBusy = ref(false)
+
+const activeAdminCount = computed(
+  () => users.value.filter((u) => u.role === 'admin' && !u.disabled).length,
+)
+
+function isLastActiveAdmin(u: User): boolean {
+  return u.role === 'admin' && !u.disabled && activeAdminCount.value <= 1
+}
 
 async function loadUsers() {
   loading.value = true
@@ -65,6 +73,7 @@ async function handleRoleChange(u: User, role: UserRole) {
     toast.push('success', `已更新 ${u.username} 角色为 ${role}`)
   } catch (err) {
     toast.push('error', '修改角色失败', err instanceof Error ? err.message : String(err))
+    await loadUsers()
   }
 }
 
@@ -159,7 +168,8 @@ onBeforeUnmount(() => {
             <td class="px-4 py-3">
               <select
                 :value="u.role"
-                :disabled="u.id === auth.user?.id"
+                :disabled="u.id === auth.user?.id || isLastActiveAdmin(u)"
+                :title="isLastActiveAdmin(u) ? '系统至少保留一名启用状态的管理员' : undefined"
                 class="mono h-7 rounded-md border border-[var(--border)] bg-[#0B0B0E] px-2 text-xs text-[var(--fg-2)] disabled:opacity-55"
                 @change="handleRoleChange(u, ($event.target as HTMLSelectElement).value as UserRole)"
               >
@@ -191,7 +201,8 @@ onBeforeUnmount(() => {
                   type="button"
                   class="h-7 rounded-md border px-2.5 text-[11.5px] disabled:opacity-40"
                   :class="u.disabled ? 'border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/10' : 'border-red-500/35 text-red-300 hover:bg-red-500/10'"
-                  :disabled="u.id === auth.user?.id"
+                  :disabled="u.id === auth.user?.id || isLastActiveAdmin(u)"
+                  :title="isLastActiveAdmin(u) ? '系统至少保留一名启用状态的管理员' : undefined"
                   @click="handleToggleDisabled(u)"
                 >
                   {{ u.disabled ? '启用' : '禁用' }}

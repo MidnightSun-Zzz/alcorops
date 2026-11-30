@@ -325,17 +325,43 @@ func (s *Store) ListUsers() ([]User, error) {
 }
 
 func (s *Store) UpdateUser(id string, role *string, disabled *bool, newPassword *string) (*User, error) {
-	u, err := s.GetUserByID(id)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = tx.Rollback() }()
+
+	row := tx.QueryRow(`SELECT id, username, password_hash, role, disabled, created_at, updated_at FROM users WHERE id = ?`, id)
+	u, err := scanUser(row)
+	if err != nil {
+		return nil, err
+	}
+
+	nextRole := u.Role
 	if role != nil && *role != "" {
-		u.Role = *role
+		nextRole = *role
 	}
+	nextDisabled := u.Disabled
 	if disabled != nil {
-		u.Disabled = *disabled
+		nextDisabled = *disabled
 	}
+
+	if u.Role == "admin" && !u.Disabled && (nextRole != "admin" || nextDisabled) {
+		var activeAdmins int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0`).Scan(&activeAdmins); err != nil {
+			return nil, err
+		}
+		if activeAdmins <= 1 {
+			return nil, fmt.Errorf("cannot demote or disable the last active admin")
+		}
+	}
+
+	u.Role = nextRole
+	u.Disabled = nextDisabled
 	if newPassword != nil && *newPassword != "" {
+		if len(*newPassword) < 6 {
+			return nil, fmt.Errorf("password must be >= 6 chars")
+		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(*newPassword), bcrypt.DefaultCost)
 		if err != nil {
 			return nil, err
@@ -346,14 +372,38 @@ func (s *Store) UpdateUser(id string, role *string, disabled *bool, newPassword 
 	if u.Disabled {
 		disInt = 1
 	}
-	_, err = s.db.Exec(
+	if _, err := tx.Exec(
 		`UPDATE users SET role=?, disabled=?, password_hash=?, updated_at=? WHERE id=?`,
 		u.Role, disInt, u.PasswordHash, time.Now().UTC(), id,
-	)
-	if err != nil {
+	); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.GetUserByID(id)
+}
+
+func (s *Store) ChangePassword(userID, oldPassword, newPassword string) error {
+	if len(newPassword) < 6 {
+		return fmt.Errorf("new password must be >= 6 chars")
+	}
+	u, err := s.GetUserByID(userID)
+	if err != nil || u.Disabled {
+		return fmt.Errorf("user unavailable")
+	}
+	if !VerifyPassword(u.PasswordHash, oldPassword) {
+		return fmt.Errorf("current password is incorrect")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(
+		`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
+		string(hash), time.Now().UTC(), userID,
+	)
+	return err
 }
 
 func VerifyPassword(hash, password string) bool {
@@ -596,6 +646,14 @@ func (s *Store) FinishTask(id, status, resultJSON, errMsg string) error {
 	_, err := s.db.Exec(
 		`UPDATE tasks SET status=?, result_json=?, error_msg=?, finished_at=? WHERE id=?`,
 		status, resultJSON, errMsg, time.Now().UTC(), id,
+	)
+	return err
+}
+
+func (s *Store) FailStaleTasks() error {
+	_, err := s.db.Exec(
+		`UPDATE tasks SET status = 'failed', error_msg = 'control plane restarted before task completed', finished_at = ? WHERE status IN ('pending', 'running')`,
+		time.Now().UTC(),
 	)
 	return err
 }

@@ -30,6 +30,11 @@ func NewClient() (*Client, error) {
 	return &Client{cli: cli}, nil
 }
 
+// NewClientFromDocker wraps an initialized Docker SDK client (useful in tests).
+func NewClientFromDocker(cli *client.Client) *Client {
+	return &Client{cli: cli}
+}
+
 func (c *Client) Close() error {
 	if c == nil || c.cli == nil {
 		return nil
@@ -47,7 +52,10 @@ func (c *Client) InspectAll(ctx context.Context) (map[string]types.ContainerJSON
 	for _, item := range list {
 		info, err := c.cli.ContainerInspect(ctx, item.ID)
 		if err != nil {
-			continue
+			if client.IsErrNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("inspect container %s: %w", item.ID, err)
 		}
 		name := strings.TrimPrefix(info.Name, "/")
 		if name != "" {

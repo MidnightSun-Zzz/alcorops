@@ -2,6 +2,9 @@ import type {
   ActionRequest,
   ActionResponse,
   AppSummary,
+  ArchiveAppRequest,
+  ArchiveAppResponse,
+  ArchivedAppInfo,
   AuditLog,
   BenchCaseDoneEvent,
   BenchCompareResponse,
@@ -18,13 +21,16 @@ import type {
   DeployAppRequest,
   DockerImageInfo,
   InstanceActionType,
+  InstancePreflightRequest,
   InstanceSummary,
   LogEvent,
   LoginResponse,
   ModelDirInfo,
   Node,
   NodeOverview,
+  PreflightResponse,
   RevisionInfo,
+  RollbackPreflightResponse,
   RollbackRequest,
   StartBenchRequest,
   Task,
@@ -127,6 +133,13 @@ export function getMe() {
   return apiFetch<User>('/api/v1/auth/me')
 }
 
+export function changePassword(oldPassword: string, newPassword: string) {
+  return apiFetch<{ ok: boolean }>('/api/v1/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  })
+}
+
 // --- Overview & Apps ---
 export function getOverview() {
   return apiFetch<ClusterOverview>('/api/v1/overview')
@@ -155,8 +168,22 @@ export function listTemplates() {
   return apiFetch<TemplateInfo[]>('/api/v1/templates')
 }
 
+export function preflightDeploy(nodeId: string, body: DeployAppRequest) {
+  return apiFetch<PreflightResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/preflight/deploy`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export function deployApp(nodeId: string, body: DeployAppRequest) {
   return apiFetch<ActionResponse>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function deployAppAsync(nodeId: string, body: DeployAppRequest) {
+  return apiFetch<Task>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/apps?async=true`, {
     method: 'POST',
     body: JSON.stringify(body),
   })
@@ -184,6 +211,21 @@ export function runInstanceAction(
   const qs = sync ? '?sync=true' : ''
   return apiFetch<Task>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/${action}${qs}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function preflightInstance(
+  nodeId: string,
+  appId: string,
+  instId: string,
+  body: InstancePreflightRequest,
+) {
+  return apiFetch<PreflightResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/preflight`,
     {
       method: 'POST',
       body: JSON.stringify(body),
@@ -231,12 +273,55 @@ export function listRevisions(nodeId: string, appId: string) {
   )
 }
 
+export function preflightRollback(nodeId: string, appId: string, body: RollbackRequest) {
+  return apiFetch<RollbackPreflightResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/rollback/preflight`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
 export function rollbackApp(nodeId: string, appId: string, body: RollbackRequest) {
   return apiFetch<ActionResponse>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/rollback`,
     {
       method: 'POST',
       body: JSON.stringify(body),
+    },
+  )
+}
+
+export function rollbackAppAsync(nodeId: string, appId: string, body: RollbackRequest) {
+  return apiFetch<Task>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/rollback?async=true`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function listNodeArchives(nodeId: string) {
+  return apiFetch<ArchivedAppInfo[]>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/archives`)
+}
+
+export function archiveApp(nodeId: string, appId: string, body: ArchiveAppRequest) {
+  return apiFetch<ArchiveAppResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/archive`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+export function restoreArchive(nodeId: string, archiveId: string) {
+  return apiFetch<ActionResponse>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/archives/${encodeURIComponent(archiveId)}/restore`,
+    {
+      method: 'POST',
     },
   )
 }

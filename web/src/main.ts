@@ -20,7 +20,7 @@ app.use(router)
 setUnauthorizedHandler(() => {
   const auth = useAuthStore(pinia)
   const cluster = useClusterStore(pinia)
-  cluster.stopStream()
+  cluster.stopStream(true)
   auth.clearSession()
   if (router.currentRoute.value.name !== 'login') {
     const redirect = router.currentRoute.value.fullPath

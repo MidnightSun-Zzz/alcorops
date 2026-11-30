@@ -181,8 +181,15 @@ func (s *Service) StartBenchmark(
 	if req.NodeID == "" || req.AppID == "" || req.InstanceID == "" {
 		return nil, &HTTPStatusError{StatusCode: http.StatusBadRequest, Message: "node_id, app_id, and instance_id are required"}
 	}
-	if _, err := s.Store.GetNode(req.NodeID); err != nil {
+	node, err := s.Store.GetNode(req.NodeID)
+	if err != nil {
 		return nil, &HTTPStatusError{StatusCode: http.StatusNotFound, Message: fmt.Sprintf("node %q not found", req.NodeID)}
+	}
+	if node.Status == "maintenance" {
+		return nil, &HTTPStatusError{
+			StatusCode: http.StatusConflict,
+			Message:    fmt.Sprintf("node %q is in maintenance mode", req.NodeID),
+		}
 	}
 	if !s.Hub.IsOnline(req.NodeID) {
 		return nil, &HTTPStatusError{StatusCode: http.StatusBadGateway, Message: fmt.Sprintf("node %q is offline", req.NodeID)}

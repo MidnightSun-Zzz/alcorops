@@ -23,6 +23,7 @@ import (
 	serverassets "github.com/alcorops/alcorops/internal/server"
 	"github.com/alcorops/alcorops/internal/server/store"
 	"github.com/alcorops/alcorops/internal/shared/protocol"
+	"github.com/alcorops/alcorops/internal/shared/version"
 )
 
 var (
@@ -39,6 +40,7 @@ type sanitizedBootstrapPayload struct {
 	RotateToken bool   `json:"rotate_token"`
 	AppsRoot    string `json:"apps_root"`
 	ModelsRoot  string `json:"models_root"`
+	BenchRoot   string `json:"bench_root"`
 	UseSudo     bool   `json:"use_sudo"`
 }
 
@@ -52,6 +54,7 @@ func sanitizeBootstrapPayload(req protocol.BootstrapNodeRequest) sanitizedBootst
 		RotateToken: req.RotateToken,
 		AppsRoot:    req.AppsRoot,
 		ModelsRoot:  req.ModelsRoot,
+		BenchRoot:   req.BenchRoot,
 		UseSudo:     req.UseSudo,
 	}
 }
@@ -243,6 +246,16 @@ func (s *Service) ValidateBootstrapRequest(node *store.Node, req *protocol.Boots
 		return err
 	}
 
+	if strings.TrimSpace(req.BenchRoot) == "" {
+		req.BenchRoot = node.BenchRoot
+	}
+	if strings.TrimSpace(req.BenchRoot) == "" {
+		req.BenchRoot = "/data/ai/bench"
+	}
+	if err := validateSafeAbsPath(req.BenchRoot, "bench_root"); err != nil {
+		return err
+	}
+
 	req.ServerWSURL = strings.TrimSpace(req.ServerWSURL)
 	if req.ServerWSURL == "" || strings.ContainsAny(req.ServerWSURL, " \t\r\n") {
 		return fmt.Errorf("server_ws_url is required and must not contain whitespace")
@@ -289,7 +302,7 @@ func initialBootstrapSteps() []protocol.BootstrapStep {
 		{Name: "upload_binary", Label: "推送 alcorops-agent 二进制", Status: "pending"},
 		{Name: "write_config", Label: "写入 agent.env 与 systemd 单元", Status: "pending"},
 		{Name: "enable_service", Label: "安装并启动 systemd 服务", Status: "pending"},
-		{Name: "verify_online", Label: "验证节点隧道上线", Status: "pending"},
+		{Name: "verify_online", Label: "验证节点隧道上线与新心跳", Status: "pending"},
 	}
 }
 
@@ -462,8 +475,8 @@ func (s *Service) executeBootstrap(
 	}
 
 	envContent := fmt.Sprintf(
-		"ALCOROPS_SERVER_URL=%s\nALCOROPS_NODE_ID=%s\nALCOROPS_AGENT_TOKEN=%s\nALCOROPS_APPS_ROOT=%s\nALCOROPS_MODELS_ROOT=%s\n",
-		req.ServerWSURL, nodeID, token, req.AppsRoot, req.ModelsRoot,
+		"ALCOROPS_SERVER_URL=%s\nALCOROPS_NODE_ID=%s\nALCOROPS_AGENT_TOKEN=%s\nALCOROPS_APPS_ROOT=%s\nALCOROPS_MODELS_ROOT=%s\nALCOROPS_BENCH_ROOT=%s\n",
+		req.ServerWSURL, nodeID, token, req.AppsRoot, req.ModelsRoot, req.BenchRoot,
 	)
 	if err := writeBytesSFTP(sftpCli, []byte(envContent), tmpEnv, 0o600); err != nil {
 		failAt(2, fmt.Errorf("upload agent.env: %w", err))
@@ -482,6 +495,13 @@ func (s *Service) executeBootstrap(
 	installScript := fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 trap 'rm -f %q %q %q %q' EXIT
+command -v systemctl >/dev/null 2>&1 || { echo "systemctl not found on target host" >&2; exit 1; }
+if [ -f /usr/local/bin/alcorops-agent ]; then
+  cp -f /usr/local/bin/alcorops-agent /usr/local/bin/alcorops-agent.bak
+fi
+if [ -f /etc/alcorops-agent/agent.env ]; then
+  cp -f /etc/alcorops-agent/agent.env /etc/alcorops-agent/agent.env.bak
+fi
 install -m 0755 %q /usr/local/bin/alcorops-agent
 mkdir -p /etc/alcorops-agent
 install -m 0600 %q /etc/alcorops-agent/agent.env
@@ -500,6 +520,7 @@ systemctl is-active --quiet alcorops-agent.service
 
 	// Step 4: Execute systemd install & restart
 	setStep(3, "running", "systemctl restart alcorops-agent.service", "正在安装并启动 systemd 服务…")
+	restartAt := time.Now().UTC()
 	cmdLine := fmt.Sprintf("bash %s", tmpScript)
 	if req.UseSudo && req.SSHUser != "root" {
 		cmdLine = fmt.Sprintf("sudo -n bash %s", tmpScript)
@@ -511,23 +532,75 @@ systemctl is-active --quiet alcorops-agent.service
 	}
 	setStep(3, "done", "active (running)", "systemd 服务已启动")
 
-	// Step 5: Verify tunnel comes online
-	setStep(4, "running", nodeID, "等待 alcorops-agent 出站连接控制面…")
-	onlineDeadline := time.Now().Add(20 * time.Second)
+	// Step 5: Verify tunnel comes online, reports fresh heartbeat, and matches expected version/directories
+	setStep(4, "running", nodeID, "等待新启动的 alcorops-agent 上报首份心跳并校验版本与目录…")
+	onlineDeadline := time.Now().Add(25 * time.Second)
+	var lastVerifyErr error
 	for time.Now().Before(onlineDeadline) {
-		if s.Hub.IsOnline(nodeID) {
-			setStep(4, "done", "tunnel connected", "节点离线装机并上线成功")
-			_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "节点离线装机并上线成功", rotated), "")
-			return
+		if s.Hub.IsOnline(nodeID) && !s.Hub.LastHeartbeatAt(nodeID).Before(restartAt) {
+			if snap, ok := s.Hub.Snapshot(nodeID); ok {
+				if vErr := verifyBootstrapHeartbeat(snap, req, version.Version); vErr != nil {
+					lastVerifyErr = vErr
+				} else {
+					detail := formatVerifiedHeartbeatDetail(snap)
+					setStep(4, "done", detail, "节点离线装机/升级并完成首份心跳校验")
+					_ = s.Store.FinishTask(taskID, "succeeded", encodeBootstrapProgress(steps, "节点离线装机/升级并完成首份心跳校验", rotated), "")
+					return
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
 			failAt(4, ctx.Err())
 			return
-		case <-time.After(1 * time.Second):
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	failAt(4, fmt.Errorf("systemd service is active on %s, but node did not connect to %s within 20s; check network/firewall and journalctl -u alcorops-agent", req.SSHHost, req.ServerWSURL))
+	if lastVerifyErr != nil {
+		failAt(4, fmt.Errorf("agent connected on %s, but startup verification failed: %w", req.SSHHost, lastVerifyErr))
+		return
+	}
+	if s.Hub.IsOnline(nodeID) {
+		failAt(4, fmt.Errorf("tunnel connected on %s, but no fresh heartbeat arrived within 25s after restart", req.SSHHost))
+		return
+	}
+	failAt(4, fmt.Errorf("systemd service is active on %s, but node did not connect to %s within 25s; check network/firewall and journalctl -u alcorops-agent", req.SSHHost, req.ServerWSURL))
+}
+
+func verifyBootstrapHeartbeat(snap protocol.HeartbeatPayload, req protocol.BootstrapNodeRequest, expectedVersion string) error {
+	if expectedVersion != "" && expectedVersion != "dev" && strings.TrimSpace(snap.AgentVersion) != expectedVersion {
+		return fmt.Errorf("agent_version mismatch: got %q, want %q", snap.AgentVersion, expectedVersion)
+	}
+	if strings.TrimSpace(snap.AppsRoot) == "" || path.Clean(snap.AppsRoot) != path.Clean(req.AppsRoot) {
+		return fmt.Errorf("apps_root mismatch: got %q, want %q", snap.AppsRoot, req.AppsRoot)
+	}
+	if strings.TrimSpace(snap.ModelsRoot) == "" || path.Clean(snap.ModelsRoot) != path.Clean(req.ModelsRoot) {
+		return fmt.Errorf("models_root mismatch: got %q, want %q", snap.ModelsRoot, req.ModelsRoot)
+	}
+	if strings.TrimSpace(snap.BenchRoot) == "" || path.Clean(snap.BenchRoot) != path.Clean(req.BenchRoot) {
+		return fmt.Errorf("bench_root mismatch: got %q, want %q", snap.BenchRoot, req.BenchRoot)
+	}
+	return nil
+}
+
+func formatVerifiedHeartbeatDetail(snap protocol.HeartbeatPayload) string {
+	parts := make([]string, 0, 4)
+	if snap.AgentVersion != "" {
+		parts = append(parts, "v"+snap.AgentVersion)
+	}
+	if snap.AppsRoot != "" {
+		parts = append(parts, "apps="+snap.AppsRoot)
+	}
+	if snap.ModelsRoot != "" {
+		parts = append(parts, "models="+snap.ModelsRoot)
+	}
+	if snap.BenchRoot != "" {
+		parts = append(parts, "bench="+snap.BenchRoot)
+	}
+	if len(parts) == 0 {
+		return "tunnel connected"
+	}
+	return strings.Join(parts, " · ")
 }
 
 func uploadFileSFTP(cli *sftp.Client, localPath, remotePath string, perm os.FileMode) (int64, error) {

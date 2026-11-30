@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { AlertTriangle, Network, Play, Square, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { AlertTriangle, Archive, Network, Play, RotateCcw, Square, X } from 'lucide-vue-next'
 import * as api from '@/api/client'
-import type { AppSummary, InstanceActionType, InstanceSummary } from '@/api/types'
+import type { AppSummary, ArchivedAppInfo, InstanceActionType, InstanceSummary } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
-import { accelDisplay, mibToGiB, parseDeviceIndices } from '@/utils/format'
+import { accelDisplay, formatDateTime, mibToGiB, parseDeviceIndices } from '@/utils/format'
 import AppShell from '@/components/AppShell.vue'
 import GpuGrid from '@/components/GpuGrid.vue'
 import ServiceList, { type InstanceTarget } from '@/components/ServiceList.vue'
@@ -14,8 +16,64 @@ import ConfigModal from '@/components/ConfigModal.vue'
 import AddInstanceModal from '@/components/AddInstanceModal.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
+const route = useRoute()
+const auth = useAuthStore()
 const cluster = useClusterStore()
 const toast = useToastStore()
+
+// Archive manager state
+const archivesOpen = ref(false)
+const archiveNodeId = ref('')
+const archivesList = ref<ArchivedAppInfo[]>([])
+const archivesLoading = ref(false)
+const restoringArchiveId = ref('')
+
+const onlineNodes = computed(() => cluster.nodes.filter((n) => n.online))
+
+async function loadNodeArchives(nodeId: string) {
+  if (!nodeId) {
+    archivesList.value = []
+    return
+  }
+  archivesLoading.value = true
+  try {
+    archivesList.value = await api.listNodeArchives(nodeId)
+  } catch (err) {
+    archivesList.value = []
+    toast.push('error', '加载归档服务失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    archivesLoading.value = false
+  }
+}
+
+function openArchivesModal() {
+  const preferred =
+    (cluster.selectedScope !== 'all'
+      ? onlineNodes.value.find((n) => n.node.id === cluster.selectedScope)
+      : undefined) ?? onlineNodes.value[0]
+  archiveNodeId.value = preferred?.node.id ?? ''
+  archivesOpen.value = true
+  if (archiveNodeId.value) {
+    void loadNodeArchives(archiveNodeId.value)
+  } else {
+    archivesList.value = []
+  }
+}
+
+async function handleRestoreArchive(archiveId: string) {
+  if (!archiveNodeId.value) return
+  restoringArchiveId.value = archiveId
+  try {
+    const res = await api.restoreArchive(archiveNodeId.value, archiveId)
+    toast.push('success', '已从归档恢复服务', res.message || archiveId)
+    await cluster.refreshNow(false)
+    await loadNodeArchives(archiveNodeId.value)
+  } catch (err) {
+    toast.push('error', '恢复归档失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    restoringArchiveId.value = ''
+  }
+}
 
 // Drawer state
 const drawerOpen = ref(false)
@@ -253,11 +311,32 @@ function openConfirmDeleteInstance(target: InstanceTarget) {
   }
 }
 
+function applyDeepLinkFromRoute() {
+  const node = typeof route.query.node === 'string' ? route.query.node : ''
+  const app = typeof route.query.app === 'string' ? route.query.app : ''
+  const inst = typeof route.query.inst === 'string' ? route.query.inst : ''
+  if (node) {
+    cluster.setScope(node)
+  }
+  if (node && app && inst) {
+    drawerTarget.value = { nodeId: node, appId: app, instanceId: inst }
+    drawerOpen.value = true
+  }
+}
+
+watch(
+  () => [route.query.node, route.query.app, route.query.inst],
+  () => {
+    applyDeepLinkFromRoute()
+  },
+)
+
 onMounted(() => {
   cluster.startStream()
   if (!cluster.overview) {
     void cluster.refreshNow(false)
   }
+  applyDeepLinkFromRoute()
 })
 
 onBeforeUnmount(() => {
@@ -307,7 +386,13 @@ onBeforeUnmount(() => {
         >
           <span
             class="h-1.5 w-1.5 rounded-full"
-            :class="no.online ? 'bg-emerald-400' : 'border border-[var(--muted)]'"
+            :class="
+              no.node.status === 'maintenance'
+                ? 'bg-amber-400'
+                : no.online
+                  ? 'bg-emerald-400'
+                  : 'border border-[var(--muted)]'
+            "
           />
           <span class="mono">{{ no.node.id }}</span>
           <span class="mono text-[11px] opacity-80">
@@ -317,6 +402,15 @@ onBeforeUnmount(() => {
                 : '离线'
             }}
           </span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+          @click="openArchivesModal"
+        >
+          <Archive :size="13" />
+          <span>已归档服务</span>
         </button>
       </div>
     </div>
@@ -460,6 +554,81 @@ onBeforeUnmount(() => {
                 <Square :size="12" />
                 <span>{{ conflictState.busy ? '执行中…' : '停冲突服务并启动' }}</span>
               </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <!-- Archived Services Modal -->
+    <Teleport to="body">
+      <Transition name="modal-fade">
+        <div
+          v-if="archivesOpen"
+          class="fixed inset-0 z-[72] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          @click.self="archivesOpen = false"
+        >
+          <div class="modal-panel w-full max-w-[620px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <h3 class="text-base font-semibold text-[var(--fg)]">已归档服务</h3>
+                <p class="mt-0.5 text-xs text-[var(--muted)]">
+                  查看节点 <span class="mono">.archive/</span> 中已下线保存的服务，可恢复为停止状态后重新启动。
+                </p>
+              </div>
+              <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="archivesOpen = false">
+                <X :size="16" />
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="text-xs text-[var(--fg-2)]">目标在线节点：</label>
+              <select
+                v-model="archiveNodeId"
+                class="mono h-8 rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs text-[var(--fg)]"
+                @change="loadNodeArchives(archiveNodeId)"
+              >
+                <option value="" disabled>选择在线节点</option>
+                <option v-for="no in onlineNodes" :key="no.node.id" :value="no.node.id">
+                  {{ no.node.display_name || no.node.id }}
+                </option>
+              </select>
+            </div>
+
+            <div class="max-h-80 space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+              <p v-if="!archiveNodeId" class="py-6 text-center text-[var(--muted)]">暂无在线节点可供查询归档</p>
+              <p v-else-if="archivesLoading" class="py-6 text-center text-[var(--muted)]">加载归档列表…</p>
+              <p v-else-if="archivesList.length === 0" class="py-6 text-center text-[var(--muted)]">该节点暂无已归档服务</p>
+              <div
+                v-for="arc in archivesList"
+                :key="arc.archive_id"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-3"
+              >
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex items-center gap-2">
+                    <span class="font-semibold text-[var(--fg)]">{{ arc.name || arc.app_id }}</span>
+                    <span class="mono rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                      {{ arc.runtime || arc.category || 'app' }} · {{ arc.instances_count }} 实例
+                    </span>
+                  </div>
+                  <p class="mono text-[11px] text-[var(--muted)]">
+                    {{ arc.archive_id }} · {{ formatDateTime(arc.archived_at) }}
+                  </p>
+                  <p v-if="arc.note" class="text-[11px] text-[var(--fg-2)]">备注: {{ arc.note }}</p>
+                </div>
+                <button
+                  v-if="auth.canOperate"
+                  type="button"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1565BF]/45 bg-[#1565BF]/15 px-3 text-xs font-medium text-[var(--accent-ink)] hover:bg-[#1565BF]/25 disabled:opacity-50"
+                  :disabled="restoringArchiveId === arc.archive_id"
+                  @click="handleRestoreArchive(arc.archive_id)"
+                >
+                  <RotateCcw :size="12" />
+                  <span>{{ restoringArchiveId === arc.archive_id ? '恢复中…' : '从归档恢复' }}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

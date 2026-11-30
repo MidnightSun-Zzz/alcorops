@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { AlertCircle, Check, Layers, Save, Wrench, X } from 'lucide-vue-next'
+import { AlertCircle, Check, Layers, Loader2, Save, ShieldCheck, Wrench, X, XCircle } from 'lucide-vue-next'
 import * as api from '@/api/client'
-import type { AppSummary, ConfigurableEnv, DockerImageInfo, InstanceSummary } from '@/api/types'
+import type { AppSummary, ConfigurableEnv, DockerImageInfo, InstanceSummary, PreflightResponse } from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatBytes, mibToGiB, parseDeviceIndices } from '@/utils/format'
@@ -29,6 +29,10 @@ const saving = ref(false)
 const togglingMulti = ref(false)
 const errorMsg = ref('')
 const nodeImages = ref<DockerImageInfo[]>([])
+const preflightLoading = ref(false)
+const preflightResult = ref<PreflightResponse | null>(null)
+const preflightError = ref('')
+const stopConflicts = ref(false)
 
 const nodeOverview = computed(() => cluster.nodes.find((n) => n.node.id === props.nodeId) ?? null)
 const liveApp = computed(
@@ -100,6 +104,9 @@ function toggleDevice(key: string, idx: number) {
 function initForm() {
   errorMsg.value = ''
   note.value = ''
+  preflightResult.value = null
+  preflightError.value = ''
+  stopConflicts.value = false
   for (const k of Object.keys(form)) delete form[k]
   for (const k of Object.keys(original)) delete original[k]
 
@@ -109,6 +116,35 @@ function initForm() {
     const v = masked[f.key] ?? ''
     form[f.key] = v
     original[f.key] = v
+  }
+}
+
+const preflightReport = computed(() => preflightResult.value?.instances?.[0] ?? null)
+const hasManageableConflicts = computed(() => {
+  const conflicts = preflightReport.value?.conflicts ?? []
+  if (conflicts.length === 0) return false
+  return conflicts.every((c) => (c.details ?? []).every((d) => d.managed))
+})
+
+async function runInstancePreflight(updatesOverride?: Record<string, string>): Promise<PreflightResponse | null> {
+  if (!props.app || !props.instance) return null
+  const updates = updatesOverride ?? validateBeforeSubmit()
+  if (!updates) return null
+  preflightLoading.value = true
+  preflightError.value = ''
+  try {
+    const res = await api.preflightInstance(props.nodeId, props.app.id, props.instance.instance_id, {
+      updates,
+      stop_conflicts: stopConflicts.value,
+    })
+    preflightResult.value = res
+    return res
+  } catch (err) {
+    preflightResult.value = null
+    preflightError.value = err instanceof Error ? err.message : String(err)
+    return null
+  } finally {
+    preflightLoading.value = false
   }
 }
 
@@ -166,6 +202,15 @@ async function submit(andRecreate: boolean) {
 
   saving.value = true
   try {
+    if (andRecreate) {
+      const pf = await runInstancePreflight(updates)
+      if (!pf || !pf.ok) {
+        const instErr = pf?.instances?.[0]?.errors?.[0]
+        errorMsg.value = pf?.errors?.[0] || instErr || preflightError.value || '节点侧预检未通过，已中止保存与重建'
+        return
+      }
+    }
+
     await api.updateInstanceConfig(props.nodeId, props.app.id, props.instance.instance_id, {
       updates,
       apply: false,
@@ -177,6 +222,7 @@ async function submit(andRecreate: boolean) {
       toast.push('success', '配置已保存并生成快照', '正在异步重建容器…', 3500)
       await cluster.triggerInstanceAction(props.nodeId, props.app.id, props.instance.instance_id, 'recreate', {
         snapshot: false,
+        stop_conflicts: stopConflicts.value,
       })
     } else {
       toast.push('success', '配置已保存（标待重启）', `${props.instance.ref} 已写入新配置并生成快照`)
@@ -439,6 +485,54 @@ onBeforeUnmount(() => {
                 >
                   {{ togglingMulti ? '更新中…' : isMultiInstance ? '切回单实例模式' : '开启多实例（解锁 + 新增实例）' }}
                 </button>
+              </div>
+
+              <!-- Node-side Preflight -->
+              <div class="space-y-2 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-3 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="flex items-center gap-1.5 font-medium text-[var(--fg-2)]">
+                    <Loader2 v-if="preflightLoading" :size="13" class="animate-spin text-amber-300" />
+                    <ShieldCheck v-else-if="preflightResult?.ok" :size="13" class="text-emerald-400" />
+                    <XCircle v-else-if="preflightResult && !preflightResult.ok" :size="13" class="text-red-400" />
+                    <ShieldCheck v-else :size="13" class="text-[var(--muted)]" />
+                    <span>节点侧预检</span>
+                  </span>
+                  <button
+                    type="button"
+                    class="h-6 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:opacity-50"
+                    :disabled="preflightLoading || saving || changedEntries.length === 0"
+                    @click="runInstancePreflight()"
+                  >
+                    {{ preflightLoading ? '检查中…' : '执行预检' }}
+                  </button>
+                </div>
+
+                <p v-if="preflightError" class="text-[11px] text-red-300 break-words">{{ preflightError }}</p>
+                <template v-else-if="preflightResult">
+                  <p v-if="preflightResult.ok" class="text-[11px] text-emerald-300">
+                    镜像、模型路径、端口与配置校验通过。
+                  </p>
+                  <ul v-if="preflightResult.errors?.length" class="space-y-0.5 text-[11px] text-red-300">
+                    <li v-for="(e, i) in preflightResult.errors" :key="i">• {{ e }}</li>
+                  </ul>
+                  <ul v-if="preflightReport?.errors?.length" class="space-y-0.5 text-[11px] text-red-300">
+                    <li v-for="(e, i) in preflightReport.errors" :key="`ie-${i}`">• {{ e }}</li>
+                  </ul>
+                  <ul v-if="preflightReport?.warnings?.length" class="space-y-0.5 text-[11px] text-amber-300">
+                    <li v-for="(w, i) in preflightReport.warnings" :key="`iw-${i}`">! {{ w }}</li>
+                  </ul>
+                </template>
+                <label
+                  v-if="hasManageableConflicts"
+                  class="flex items-start gap-2 pt-1 text-[11px] text-amber-200 cursor-pointer select-none"
+                >
+                  <input
+                    v-model="stopConflicts"
+                    type="checkbox"
+                    class="mt-0.5 h-3.5 w-3.5 rounded border-[var(--border)] bg-[#0B0B0E]"
+                  />
+                  <span>重建前自动停止冲突的 AlcorOps 纳管实例</span>
+                </label>
               </div>
 
               <div class="mt-auto space-y-1.5 pt-2">

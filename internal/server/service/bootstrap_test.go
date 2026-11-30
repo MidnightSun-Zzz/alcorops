@@ -265,3 +265,86 @@ func TestResolveAgentBinaryForArch(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateBootstrapRequestBenchRoot(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "bootbench.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	node, _, err := st.CreateNode(store.Node{
+		ID:        "node-bench",
+		SSHHost:   "10.0.0.10",
+		BenchRoot: "/custom/bench",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(t.TempDir(), "alcorops-agent")
+	if err := os.WriteFile(fakeBin, []byte("ELF"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(st, hub.New())
+	svc.AgentBinaryPath = fakeBin
+
+	req := protocol.BootstrapNodeRequest{
+		AuthMethod:  "password",
+		Password:    "pass123",
+		ServerWSURL: "ws://127.0.0.1:8080/api/v1/agent/connect",
+		RotateToken: true,
+	}
+	if err := svc.ValidateBootstrapRequest(node, &req); err != nil {
+		t.Fatalf("expected valid bootstrap request, got: %v", err)
+	}
+	if req.BenchRoot != "/custom/bench" {
+		t.Fatalf("expected BenchRoot defaulted from node to /custom/bench, got %q", req.BenchRoot)
+	}
+
+	badReq := req
+	badReq.BenchRoot = "relative/bench"
+	if err := svc.ValidateBootstrapRequest(node, &badReq); err == nil {
+		t.Fatal("expected error for non-absolute bench_root")
+	}
+
+	unsafeReq := req
+	unsafeReq.BenchRoot = "/bad path;rm -rf /"
+	if err := svc.ValidateBootstrapRequest(node, &unsafeReq); err == nil {
+		t.Fatal("expected error for unsafe bench_root")
+	}
+}
+
+func TestVerifyBootstrapHeartbeat(t *testing.T) {
+	req := protocol.BootstrapNodeRequest{
+		AppsRoot:   "/opt/ai/apps",
+		ModelsRoot: "/opt/ai/models",
+		BenchRoot:  "/opt/ai/bench",
+	}
+	snap := protocol.HeartbeatPayload{
+		AgentVersion: "1.2.3",
+		AppsRoot:     "/opt/ai/apps/",
+		ModelsRoot:   "/opt/ai/models",
+		BenchRoot:    "/opt/ai/bench",
+	}
+	if err := verifyBootstrapHeartbeat(snap, req, "1.2.3"); err != nil {
+		t.Fatalf("expected matching heartbeat to verify, got: %v", err)
+	}
+	if err := verifyBootstrapHeartbeat(snap, req, "dev"); err != nil {
+		t.Fatalf("expected dev control plane to accept agent version, got: %v", err)
+	}
+	if err := verifyBootstrapHeartbeat(snap, req, "1.2.4"); err == nil {
+		t.Fatal("expected version mismatch error")
+	}
+
+	badBench := snap
+	badBench.BenchRoot = "/data/ai/bench"
+	if err := verifyBootstrapHeartbeat(badBench, req, "1.2.3"); err == nil || !strings.Contains(err.Error(), "bench_root") {
+		t.Fatalf("expected bench_root mismatch error, got: %v", err)
+	}
+
+	missingDirs := protocol.HeartbeatPayload{AgentVersion: "1.2.3"}
+	if err := verifyBootstrapHeartbeat(missingDirs, req, "1.2.3"); err == nil {
+		t.Fatal("expected error when heartbeat omits active directories")
+	}
+}

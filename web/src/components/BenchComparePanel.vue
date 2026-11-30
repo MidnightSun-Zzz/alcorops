@@ -20,14 +20,46 @@ function runLabel(r: BenchRunDetail): string {
   return `${r.app_id}#${r.instance_id} (${r.app_version || r.preset} · ${shortId})`
 }
 
-const parallels = computed(() => {
-  const set = new Set<number>()
+interface CaseBucket {
+  key: string
+  parallel: number
+  inTokens: number
+  outTokens: number
+  label: string
+}
+
+function caseBucketKey(c: BenchRunDetail['cases'][number]): string {
+  return `${c.parallel}:${c.in_tokens}:${c.out_tokens}`
+}
+
+const buckets = computed<CaseBucket[]>(() => {
+  const byKey = new Map<string, { parallel: number; inTokens: number; outTokens: number }>()
+  const shapes = new Set<string>()
   for (const r of props.runs) {
     for (const c of r.cases ?? []) {
-      set.add(c.parallel)
+      const key = caseBucketKey(c)
+      shapes.add(`${c.in_tokens}/${c.out_tokens}`)
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          parallel: c.parallel,
+          inTokens: c.in_tokens,
+          outTokens: c.out_tokens,
+        })
+      }
     }
   }
-  return Array.from(set).sort((a, b) => a - b)
+  const hasMultipleShapes = shapes.size > 1
+  return Array.from(byKey.entries())
+    .sort(([, a], [, b]) => {
+      if (a.parallel !== b.parallel) return a.parallel - b.parallel
+      if (a.inTokens !== b.inTokens) return a.inTokens - b.inTokens
+      return a.outTokens - b.outTokens
+    })
+    .map(([key, item]) => ({
+      key,
+      ...item,
+      label: hasMultipleShapes ? `P=${item.parallel} (${item.inTokens}/${item.outTokens})` : `P=${item.parallel}`,
+    }))
 })
 
 function buildSeriesOption(
@@ -50,9 +82,13 @@ function buildSeriesOption(
     grid: { top: 52, right: 20, bottom: 26, left: 52 },
     xAxis: {
       type: 'category',
-      data: parallels.value.map((p) => `P=${p}`),
+      data: buckets.value.map((b) => b.label),
       axisLine: { lineStyle: { color: '#26262E' } },
-      axisLabel: { color: '#8E8E9C', fontSize: 11 },
+      axisLabel: {
+        color: '#8E8E9C',
+        fontSize: 11,
+        interval: buckets.value.length <= 8 ? 0 : 'auto',
+      },
     },
     yAxis: {
       type: 'value',
@@ -65,8 +101,8 @@ function buildSeriesOption(
       type: 'line',
       smooth: true,
       connectNulls: true,
-      data: parallels.value.map((p) => {
-        const matched = (r.cases ?? []).filter((c) => c.parallel === p)
+      data: buckets.value.map((b) => {
+        const matched = (r.cases ?? []).filter((c) => caseBucketKey(c) === b.key)
         if (matched.length === 0) return null
         const avg = matched.reduce((s, c) => s + metricPicker(c), 0) / matched.length
         return Number(avg.toFixed(3))
@@ -145,21 +181,21 @@ const hardwareCompareOption = computed<EChartsCoreOption>(() => ({
   ],
 }))
 
-function bestOutTokForParallel(p: number): number {
+function bestOutTokForBucket(bucketKey: string): number {
   let best = -1
   for (const r of props.runs) {
     for (const c of r.cases ?? []) {
-      if (c.parallel === p && c.out_tok_s > best) best = c.out_tok_s
+      if (caseBucketKey(c) === bucketKey && c.out_tok_s > best) best = c.out_tok_s
     }
   }
   return best
 }
 
-function bestTTFTForParallel(p: number): number {
+function bestTTFTForBucket(bucketKey: string): number {
   let best = Number.POSITIVE_INFINITY
   for (const r of props.runs) {
     for (const c of r.cases ?? []) {
-      if (c.parallel === p && c.ttft_avg_s > 0 && c.ttft_avg_s < best) best = c.ttft_avg_s
+      if (caseBucketKey(c) === bucketKey && c.ttft_avg_s > 0 && c.ttft_avg_s < best) best = c.ttft_avg_s
     }
   }
   return best
@@ -175,7 +211,7 @@ function bestTTFTForParallel(p: number): number {
         </span>
         <div>
           <h2 class="text-[15px] font-semibold text-[var(--fg)]">多任务横向对比 ({{ runs.length }} 组)</h2>
-          <p class="text-xs text-[var(--muted)]">按并发档位并排对比输出吞吐、首字延迟、TPOT 与硬件峰值开销</p>
+          <p class="text-xs text-[var(--muted)]">按并发档位与输入/输出长度对齐对比输出吞吐、首字延迟、TPOT 与硬件峰值开销</p>
         </div>
       </div>
 
@@ -244,25 +280,25 @@ function bestTTFTForParallel(p: number): number {
           </tr>
         </thead>
         <tbody class="mono divide-y divide-[var(--border-soft)] text-[var(--fg-2)]">
-          <template v-for="p in parallels" :key="p">
-            <template v-for="r in runs" :key="`${p}-${r.id}`">
+          <template v-for="b in buckets" :key="b.key">
+            <template v-for="r in runs" :key="`${b.key}-${r.id}`">
               <tr
-                v-for="c in (r.cases ?? []).filter((x) => x.parallel === p)"
+                v-for="c in (r.cases ?? []).filter((x) => caseBucketKey(x) === b.key)"
                 :key="`${r.id}-${c.case_name}`"
               >
-                <td class="px-3 py-2 text-[var(--fg)]">P={{ p }}</td>
+                <td class="px-3 py-2 text-[var(--fg)]">P={{ b.parallel }}</td>
                 <td class="px-3 py-2 text-[var(--fg)]">{{ runLabel(r) }}</td>
                 <td class="px-3 py-2 text-right">{{ c.in_tokens }}/{{ c.out_tokens }}</td>
                 <td
                   class="px-3 py-2 text-right"
-                  :class="c.out_tok_s === bestOutTokForParallel(p) ? 'font-semibold text-emerald-300' : ''"
+                  :class="c.out_tok_s > 0 && c.out_tok_s === bestOutTokForBucket(b.key) ? 'font-semibold text-emerald-300' : ''"
                 >
                   {{ c.out_tok_s.toFixed(2) }}
                 </td>
                 <td class="px-3 py-2 text-right">{{ c.qps.toFixed(3) }}</td>
                 <td
                   class="px-3 py-2 text-right"
-                  :class="c.ttft_avg_s > 0 && c.ttft_avg_s === bestTTFTForParallel(p) ? 'font-semibold text-emerald-300' : ''"
+                  :class="c.ttft_avg_s > 0 && c.ttft_avg_s === bestTTFTForBucket(b.key) ? 'font-semibold text-emerald-300' : ''"
                 >
                   {{ c.ttft_avg_s.toFixed(3) }}s
                 </td>

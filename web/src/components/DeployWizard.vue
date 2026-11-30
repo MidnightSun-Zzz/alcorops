@@ -10,13 +10,23 @@ import {
   Cpu,
   FileCode2,
   Layers,
+  Loader2,
   RefreshCw,
   Rocket,
   Server,
   ShieldAlert,
+  ShieldCheck,
+  XCircle,
 } from 'lucide-vue-next'
 import * as api from '@/api/client'
-import type { DockerImageInfo, ModelDirInfo, NodeOverview, TemplateInfo } from '@/api/types'
+import type {
+  DeployAppRequest,
+  DockerImageInfo,
+  ModelDirInfo,
+  NodeOverview,
+  PreflightResponse,
+  TemplateInfo,
+} from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatBytes, mibToGiB } from '@/utils/format'
@@ -72,7 +82,14 @@ const editedComposeYaml = ref('')
 const editedEnvFiles = ref<string[]>([])
 const userEditedFiles = ref(false)
 
-const onlineNodes = computed<NodeOverview[]>(() => cluster.nodes.filter((n) => n.online))
+const preflightLoading = ref(false)
+const preflightResult = ref<PreflightResponse | null>(null)
+const preflightError = ref('')
+const preflightDirty = ref(true)
+
+const onlineNodes = computed<NodeOverview[]>(() =>
+  cluster.nodes.filter((n) => n.online && n.node.status !== 'maintenance'),
+)
 
 const selectedNode = computed<NodeOverview | null>(
   () => cluster.nodes.find((n) => n.node.id === selectedNodeId.value) ?? null,
@@ -296,6 +313,10 @@ function pickDefaultTemplateForNode() {
 }
 
 function onSelectNode(nodeId: string) {
+  const target = cluster.nodes.find((n) => n.node.id === nodeId)
+  if (!target || !target.online || target.node.status === 'maintenance') {
+    return
+  }
   selectedNodeId.value = nodeId
   form.image = ''
   form.modelHostDir = ''
@@ -470,6 +491,9 @@ function validateStep2(): string {
   if (!selectedNodeId.value || !selectedNode.value?.online) {
     return '请选择一个在线算力节点'
   }
+  if (selectedNode.value.node.status === 'maintenance') {
+    return `节点 ${selectedNode.value.node.id} 当前处于维护模式，禁止新部署`
+  }
   if (!selectedTemplate.value) {
     return '请选择部署模板'
   }
@@ -498,10 +522,59 @@ function validateStep2(): string {
   return ''
 }
 
+function buildDeployPayload(noWait: boolean): DeployAppRequest | null {
+  const parsedInstances = editedEnvFiles.value.map((txt) => parseDotEnv(txt))
+  if (parsedInstances.length === 0) {
+    return null
+  }
+  return {
+    app_id: form.appId.trim(),
+    app_name: form.appName.trim() || form.appId.trim(),
+    template_id: selectedTemplateId.value,
+    service_yaml: editedServiceYaml.value,
+    compose_yaml: editedComposeYaml.value,
+    env: parsedInstances[0],
+    instances: parsedInstances,
+    start: startNow.value,
+    no_wait: noWait,
+    stop_conflicts: startNow.value && stopConflicts.value,
+  }
+}
+
+async function runDeployPreflight(): Promise<PreflightResponse | null> {
+  if (!selectedNodeId.value) return null
+  const payload = buildDeployPayload(false)
+  if (!payload) {
+    preflightError.value = '实例配置为空'
+    return null
+  }
+  preflightLoading.value = true
+  preflightError.value = ''
+  try {
+    const res = await api.preflightDeploy(selectedNodeId.value, payload)
+    preflightResult.value = res
+    preflightDirty.value = false
+    return res
+  } catch (e) {
+    preflightResult.value = null
+    preflightError.value = e instanceof Error ? e.message : String(e)
+    return null
+  } finally {
+    preflightLoading.value = false
+  }
+}
+
 function goToStep(next: 1 | 2 | 3) {
   errorMsg.value = ''
   if (next >= 2 && (!selectedNodeId.value || !selectedTemplateId.value)) {
     errorMsg.value = '请先选择在线目标节点与部署模板'
+    return
+  }
+  if (next >= 2 && (!selectedNode.value?.online || selectedNode.value.node.status === 'maintenance')) {
+    errorMsg.value =
+      selectedNode.value?.node.status === 'maintenance'
+        ? `节点 ${selectedNode.value.node.id} 当前处于维护模式，禁止新部署`
+        : '目标节点当前离线，请选择在线且未维护的节点'
     return
   }
   if (next === 3) {
@@ -517,6 +590,10 @@ function goToStep(next: 1 | 2 | 3) {
         activeFileTab.value = 'env-0'
       }
     }
+    preflightDirty.value = true
+    step.value = next
+    void runDeployPreflight()
+    return
   }
   step.value = next
 }
@@ -533,40 +610,50 @@ async function handleDeploy() {
     return
   }
 
-  const parsedInstances = editedEnvFiles.value.map((txt) => parseDotEnv(txt))
-  if (parsedInstances.length === 0) {
+  const payload = buildDeployPayload(false)
+  if (!payload) {
     errorMsg.value = '实例配置为空'
+    return
+  }
+
+  if (preflightDirty.value || !preflightResult.value) {
+    const pf = await runDeployPreflight()
+    if (!pf || !pf.ok) {
+      errorMsg.value = pf?.errors?.[0] || preflightError.value || '节点侧预检未通过，请先解决错误项'
+      return
+    }
+  } else if (!preflightResult.value.ok) {
+    errorMsg.value = preflightResult.value.errors?.[0] || '节点侧预检未通过，请先解决错误项'
     return
   }
 
   submitting.value = true
   try {
-    const resp = await api.deployApp(selectedNodeId.value, {
-      app_id: form.appId.trim(),
-      app_name: form.appName.trim() || form.appId.trim(),
-      template_id: selectedTemplateId.value,
-      service_yaml: editedServiceYaml.value,
-      compose_yaml: editedComposeYaml.value,
-      env: parsedInstances[0],
-      instances: parsedInstances,
-      start: startNow.value,
-      no_wait: startNow.value,
-      stop_conflicts: startNow.value && stopConflicts.value,
-    })
+    const task = await api.deployAppAsync(selectedNodeId.value, payload)
+    cluster.trackTask(task)
     toast.push(
-      'success',
-      `模型服务 ${form.appId.trim()} 部署成功`,
-      resp.message || (startNow.value ? '已下发启动指令' : '已通过离线静态校验'),
+      'info',
+      `已提交部署任务 ${form.appId.trim()}`,
+      startNow.value ? '正在任务中心追踪逐实例启动与健康状态' : '正在任务中心执行离线校验与写入配置',
     )
-    await cluster.refreshNow(false)
     cluster.setScope(selectedNodeId.value)
-    void router.push('/')
+    void router.push({ path: '/tasks', query: { task: task.id } })
   } catch (e) {
     errorMsg.value = e instanceof Error ? e.message : String(e)
   } finally {
     submitting.value = false
   }
 }
+
+watch(
+  () => [editedServiceYaml.value, editedComposeYaml.value, editedEnvFiles.value, startNow.value, stopConflicts.value],
+  () => {
+    if (step.value === 3) {
+      preflightDirty.value = true
+    }
+  },
+  { deep: true },
+)
 
 watch(
   () => [form.multiInstance, form.instanceCount],
@@ -589,13 +676,11 @@ onMounted(async () => {
     const preferred =
       onlineNodes.value.find((n) => n.node.id === cluster.selectedScope) ??
       onlineNodes.value[0] ??
-      cluster.nodes[0]
+      null
     if (preferred) {
       selectedNodeId.value = preferred.node.id
       pickDefaultTemplateForNode()
-      if (preferred.online) {
-        await fetchNodeAssets(preferred.node.id)
-      }
+      await fetchNodeAssets(preferred.node.id)
     }
   } catch (err) {
     toast.push('error', '加载模板失败', err instanceof Error ? err.message : String(err))
@@ -656,7 +741,7 @@ onMounted(async () => {
       <div class="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-[var(--fg)]">选择目标在线算力节点</h2>
-          <span class="mono text-xs text-[var(--muted)]">{{ onlineNodes.length }}/{{ cluster.nodes.length }} 在线</span>
+          <span class="mono text-xs text-[var(--muted)]">{{ onlineNodes.length }}/{{ cluster.nodes.length }} 可部署</span>
         </div>
 
         <div v-if="cluster.nodes.length === 0" class="rounded-xl border border-dashed border-[var(--border)] p-6 text-center text-xs text-[var(--muted)]">
@@ -668,7 +753,7 @@ onMounted(async () => {
             v-for="no in cluster.nodes"
             :key="no.node.id"
             type="button"
-            :disabled="!no.online"
+            :disabled="!no.online || no.node.status === 'maintenance'"
             class="flex flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45"
             :class="
               selectedNodeId === no.node.id
@@ -684,9 +769,15 @@ onMounted(async () => {
               </div>
               <span
                 class="mono rounded-full border px-2 py-0.5 text-[10.5px]"
-                :class="no.online ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' : 'border-[var(--border)] text-[var(--muted)]'"
+                :class="
+                  no.node.status === 'maintenance'
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                    : no.online
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                      : 'border-[var(--border)] text-[var(--muted)]'
+                "
               >
-                {{ no.online ? '在线' : no.node.status }}
+                {{ no.node.status === 'maintenance' ? '维护中' : no.online ? '在线' : no.node.status }}
               </span>
             </div>
             <div class="mono text-[11.5px] text-[var(--muted)]">
@@ -1185,7 +1276,7 @@ onMounted(async () => {
             <button
               type="button"
               class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] px-2.5 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-3)]"
-              @click="regeneratePreviews(true)"
+              @click="regeneratePreviews(true); preflightDirty = true"
             >
               <RefreshCw :size="11" />
               <span>按表单重新生成</span>
@@ -1281,6 +1372,64 @@ onMounted(async () => {
                 因冲突中包含 <span class="mono">(legacy)</span> 存量容器，已强制禁用自动停止。
               </p>
             </div>
+          </div>
+
+          <!-- Node-side Preflight Check -->
+          <div class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 font-semibold text-[var(--fg)]">
+                <Loader2 v-if="preflightLoading" :size="14" class="animate-spin text-amber-300" />
+                <ShieldCheck v-else-if="preflightResult?.ok && !preflightDirty" :size="14" class="text-emerald-400" />
+                <XCircle v-else-if="preflightResult && !preflightResult.ok" :size="14" class="text-red-400" />
+                <ShieldAlert v-else :size="14" class="text-amber-300" />
+                <span>节点侧预检</span>
+              </div>
+              <button
+                type="button"
+                class="inline-flex h-6 items-center gap-1 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:opacity-50"
+                :disabled="preflightLoading"
+                @click="runDeployPreflight"
+              >
+                <RefreshCw :size="11" :class="{ 'animate-spin': preflightLoading }" />
+                <span>{{ preflightLoading ? '检查中…' : '重新预检' }}</span>
+              </button>
+            </div>
+
+            <p v-if="preflightDirty && preflightResult" class="text-[11px] text-amber-300">
+              配置已修改，提交前将自动或手动重新预检。
+            </p>
+            <p v-if="preflightError" class="text-[11px] text-red-300 break-words">
+              预检调用失败：{{ preflightError }}
+            </p>
+            <template v-else-if="preflightResult">
+              <ul v-if="preflightResult.errors?.length" class="space-y-1 text-[11px] text-red-300">
+                <li v-for="(msg, i) in preflightResult.errors" :key="`err-${i}`">• {{ msg }}</li>
+              </ul>
+              <div class="space-y-1.5">
+                <div
+                  v-for="inst in preflightResult.instances"
+                  :key="inst.instance_id"
+                  class="rounded-lg border px-2.5 py-2"
+                  :class="inst.ok ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-red-500/35 bg-red-500/10'"
+                >
+                  <div class="mono flex items-center justify-between text-[11px]">
+                    <span class="font-medium text-[var(--fg)]">{{ inst.ref }}</span>
+                    <span :class="inst.ok ? 'text-emerald-300' : 'text-red-300'">
+                      {{ inst.ok ? '通过' : '阻断' }}
+                    </span>
+                  </div>
+                  <p v-if="inst.port || inst.devices" class="mono mt-0.5 text-[10.5px] text-[var(--muted)]">
+                    {{ inst.port ? `:${inst.port}` : '' }}{{ inst.port && inst.devices ? ' · ' : '' }}{{ inst.devices ? `卡 ${inst.devices}` : '' }}
+                  </p>
+                  <ul v-if="inst.errors?.length" class="mt-1 space-y-0.5 text-[11px] text-red-300">
+                    <li v-for="(e, idx) in inst.errors" :key="idx">• {{ e }}</li>
+                  </ul>
+                  <ul v-if="inst.warnings?.length" class="mt-1 space-y-0.5 text-[11px] text-amber-300">
+                    <li v-for="(w, idx) in inst.warnings" :key="idx">! {{ w }}</li>
+                  </ul>
+                </div>
+              </div>
+            </template>
           </div>
 
           <p class="mt-auto text-[11px] leading-relaxed text-[var(--muted)]">

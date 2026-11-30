@@ -198,3 +198,141 @@ CREATE TABLE bench_cases (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT 
 		t.Fatalf("expected full hardware & cases on run-a detail: %+v", compared[1])
 	}
 }
+
+func TestUpdateUserProtectsLastActiveAdmin(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "users.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.EnsureAdminUser("admin1", "pass-1234"); err != nil {
+		t.Fatal(err)
+	}
+	admin1, err := st.GetUserByUsername("admin1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opRole := "operator"
+	disabledTrue := true
+	disabledFalse := false
+
+	// Cannot demote or disable the only active admin
+	if _, err := st.UpdateUser(admin1.ID, &opRole, nil, nil); err == nil {
+		t.Fatal("expected error demoting last active admin")
+	}
+	if _, err := st.UpdateUser(admin1.ID, nil, &disabledTrue, nil); err == nil {
+		t.Fatal("expected error disabling last active admin")
+	}
+
+	// Create second active admin
+	admin2, err := st.CreateUser("admin2", "pass-1234", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Now demoting admin1 succeeds
+	if _, err := st.UpdateUser(admin1.ID, &opRole, nil, nil); err != nil {
+		t.Fatalf("expected demoting admin1 with another active admin to succeed, got: %v", err)
+	}
+
+	// Now admin2 is the last active admin -> cannot disable
+	if _, err := st.UpdateUser(admin2.ID, nil, &disabledTrue, nil); err == nil {
+		t.Fatal("expected error disabling remaining active admin")
+	}
+
+	// Re-promote admin1, then disable admin1, then verify admin2 still cannot be disabled
+	admRole := "admin"
+	if _, err := st.UpdateUser(admin1.ID, &admRole, &disabledFalse, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateUser(admin1.ID, nil, &disabledTrue, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateUser(admin2.ID, nil, &disabledTrue, nil); err == nil {
+		t.Fatal("expected error disabling admin2 when admin1 is disabled")
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "pwd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	u, err := st.CreateUser("alice", "old-pass-1", "operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.ChangePassword(u.ID, "wrong-old", "new-pass-2"); err == nil {
+		t.Fatal("expected error with wrong current password")
+	}
+	if err := st.ChangePassword(u.ID, "old-pass-1", "123"); err == nil {
+		t.Fatal("expected error with short new password")
+	}
+	if err := st.ChangePassword(u.ID, "old-pass-1", "new-pass-2"); err != nil {
+		t.Fatalf("ChangePassword failed: %v", err)
+	}
+
+	updated, err := st.GetUserByID(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if VerifyPassword(updated.PasswordHash, "old-pass-1") {
+		t.Fatal("old password should no longer verify")
+	}
+	if !VerifyPassword(updated.PasswordHash, "new-pass-2") {
+		t.Fatal("new password should verify")
+	}
+}
+
+func TestFailStaleTasks(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, _, err := st.CreateNode(Node{ID: "n1", SSHHost: "127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	tRun, err := st.CreateTask(Task{NodeID: "n1", Action: "start", Status: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tPend, err := st.CreateTask(Task{NodeID: "n1", Action: "bootstrap", Status: "pending"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tDone, err := st.CreateTask(Task{NodeID: "n1", Action: "stop", Status: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishTask(tDone.ID, "succeeded", `{"ok":true}`, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.FailStaleTasks(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{tRun.ID, tPend.ID} {
+		got, err := st.GetTask(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "failed" || got.FinishedAt == nil || got.ErrorMsg == "" {
+			t.Fatalf("expected stale task %s marked failed with finished_at, got %+v", id, got)
+		}
+	}
+	gotDone, err := st.GetTask(tDone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDone.Status != "succeeded" {
+		t.Fatalf("expected succeeded task untouched, got %+v", gotDone)
+	}
+}

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { CardMetrics, NodeOverview } from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
-import { accelDisplay, accelFullLabel, instanceStatusMeta, mibToGiB } from '@/utils/format'
+import { accelDisplay, accelFullLabel, formatDateTime, instanceStatusMeta, mibToGiB } from '@/utils/format'
 
 const cluster = useClusterStore()
 
@@ -95,7 +95,12 @@ function cardTooltip(card: CardMetrics, accel: string): string {
           <template v-else-if="singleNode">
             {{ singleNode.node.id }} ({{ singleNode.node.ssh_host }}) · {{ totals.cards }} 张
             {{ accelFullLabel(singleNode.hardware?.accelerator || singleNode.node.accelerator) }}
-            · {{ singleNode.online ? '实时采集在线' : '节点当前离线（展示最近缓存）' }}
+            ·
+            {{
+              singleNode.online
+                ? '实时采集在线'
+                : `节点当前离线（展示最近缓存 · 最后采集: ${formatDateTime(singleNode.hardware?.collected_at || singleNode.node.last_seen_at)}）`
+            }}
           </template>
         </p>
       </div>
@@ -137,6 +142,12 @@ function cardTooltip(card: CardMetrics, accel: string): string {
           <span class="mono truncate text-[11.5px] text-[var(--muted)]">{{ no.node.ssh_host }}</span>
           <span class="mono rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--fg-2)]">
             {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ×{{ nodeCardSummary(no).cardCount }}
+          </span>
+          <span
+            v-if="!no.online"
+            class="mono rounded border border-[var(--border-soft)] bg-[#0B0B0E] px-1.5 py-0.5 text-[10px] text-[var(--muted)]"
+          >
+            离线 · {{ formatDateTime(no.hardware?.collected_at || no.node.last_seen_at) }}
           </span>
         </div>
 

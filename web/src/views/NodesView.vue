@@ -74,6 +74,7 @@ const bootstrapForm = reactive({
   rotate_token: true,
   apps_root: '/data/ai/apps',
   models_root: '/data/ai/models',
+  bench_root: '/data/ai/bench',
   use_sudo: false,
 })
 const bootstrapBusy = ref(false)
@@ -82,6 +83,7 @@ const bootstrapTask = ref<Task | null>(null)
 let bootstrapPollTimer: number | null = null
 
 const manualGuideNode = ref<NodeOverview | null>(null)
+const manualGuideArch = ref<'amd64' | 'arm64'>('amd64')
 
 async function loadNodes() {
   loading.value = true
@@ -251,6 +253,7 @@ function openBootstrapModal(no: NodeOverview) {
   bootstrapForm.rotate_token = !knownToken
   bootstrapForm.apps_root = no.node.apps_root || '/data/ai/apps'
   bootstrapForm.models_root = no.node.models_root || '/data/ai/models'
+  bootstrapForm.bench_root = no.node.bench_root || '/data/ai/bench'
   bootstrapForm.use_sudo = bootstrapForm.ssh_user !== 'root'
   bootstrapOpen.value = true
 }
@@ -284,6 +287,7 @@ async function handleBootstrapSubmit() {
       rotate_token: bootstrapForm.rotate_token,
       apps_root: bootstrapForm.apps_root.trim(),
       models_root: bootstrapForm.models_root.trim(),
+      bench_root: bootstrapForm.bench_root.trim(),
       use_sudo: bootstrapForm.use_sudo,
     })
     bootstrapTask.value = resp.task
@@ -325,17 +329,17 @@ function manualInstallCommand(no: NodeOverview): string {
     createdTokenInfo.value?.nodeId === no.node.id
       ? createdTokenInfo.value.token
       : '<YOUR_AGENT_TOKEN>'
+  const binName =
+    manualGuideArch.value === 'arm64' ? 'alcorops-agent-linux-arm64' : 'alcorops-agent-linux-amd64'
   const target = `${no.node.ssh_user || 'root'}@${no.node.ssh_host}`
   const portFlag = no.node.ssh_port && no.node.ssh_port !== 22 ? ` -P ${no.node.ssh_port}` : ''
   const sshPortFlag = no.node.ssh_port && no.node.ssh_port !== 22 ? ` -p ${no.node.ssh_port}` : ''
   return [
-    `# 1. 根据目标节点架构 (uname -m) 选择对应离线二进制：`,
-    `#    x86_64 -> dist/alcorops-agent-linux-amd64 (或 dist/alcorops-agent)`,
-    `#    aarch64/arm64 -> dist/alcorops-agent-linux-arm64`,
-    `scp${portFlag} dist/alcorops-agent-linux-amd64 deploy/agent/install-agent.sh deploy/agent/alcorops-agent.service ${target}:/tmp/`,
+    `# 1. 上传 Linux/${manualGuideArch.value.toUpperCase()} 离线二进制与安装脚本至目标节点：`,
+    `scp${portFlag} dist/${binName} deploy/agent/install-agent.sh deploy/agent/alcorops-agent.service ${target}:/tmp/`,
     ``,
-    `# 2. 在目标节点执行离线安装并启用 systemd 服务（ARM64 节点请替换为 ./alcorops-agent-linux-arm64）`,
-    `ssh${sshPortFlag} ${target} 'cd /tmp && ALCOROPS_SERVER_URL=${defaultServerWSURL()} ALCOROPS_NODE_ID=${no.node.id} ALCOROPS_AGENT_TOKEN=${tok} bash install-agent.sh ./alcorops-agent-linux-amd64 && rm -f /tmp/alcorops-agent-linux-* /tmp/alcorops-agent /tmp/install-agent.sh /tmp/alcorops-agent.service'`,
+    `# 2. 在目标节点执行离线安装并启用 systemd 服务（已包含节点配置的目录参数）：`,
+    `ssh${sshPortFlag} ${target} 'cd /tmp && ALCOROPS_SERVER_URL=${defaultServerWSURL()} ALCOROPS_NODE_ID=${no.node.id} ALCOROPS_AGENT_TOKEN=${tok} ALCOROPS_APPS_ROOT=${no.node.apps_root || '/data/ai/apps'} ALCOROPS_MODELS_ROOT=${no.node.models_root || '/data/ai/models'} ALCOROPS_BENCH_ROOT=${no.node.bench_root || '/data/ai/bench'} bash install-agent.sh ./${binName} && rm -f /tmp/alcorops-agent-linux-* /tmp/alcorops-agent /tmp/install-agent.sh /tmp/alcorops-agent.service'`,
   ].join('\n')
 }
 
@@ -785,6 +789,21 @@ onBeforeUnmount(() => {
                 <input v-model="bootstrapForm.server_ws_url" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3" />
               </div>
 
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div class="space-y-1">
+                  <label class="block text-[var(--muted)]">服务目录（APPS_ROOT）</label>
+                  <input v-model="bootstrapForm.apps_root" type="text" required class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-[11.5px]" />
+                </div>
+                <div class="space-y-1">
+                  <label class="block text-[var(--muted)]">模型目录（MODELS_ROOT）</label>
+                  <input v-model="bootstrapForm.models_root" type="text" required class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-[11.5px]" />
+                </div>
+                <div class="space-y-1">
+                  <label class="block text-[var(--muted)]">压测目录（BENCH_ROOT）</label>
+                  <input v-model="bootstrapForm.bench_root" type="text" required class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-[11.5px]" />
+                </div>
+              </div>
+
               <div class="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
                 <label class="flex items-center gap-2 cursor-pointer select-none text-[var(--fg-2)]">
                   <input v-model="bootstrapForm.rotate_token" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
@@ -871,6 +890,26 @@ onBeforeUnmount(() => {
               </div>
               <button type="button" class="text-[var(--muted)] hover:text-[var(--fg)]" @click="manualGuideNode = null">
                 <X :size="16" />
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-[var(--muted)]">目标节点架构：</span>
+              <button
+                type="button"
+                class="mono h-7 rounded-md border px-2.5 text-[11.5px]"
+                :class="manualGuideArch === 'amd64' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
+                @click="manualGuideArch = 'amd64'"
+              >
+                Linux AMD64 (x86_64)
+              </button>
+              <button
+                type="button"
+                class="mono h-7 rounded-md border px-2.5 text-[11.5px]"
+                :class="manualGuideArch === 'arm64' ? 'border-[#1565BF] bg-[#1565BF]/20 text-[var(--accent-ink)]' : 'border-[var(--border)] text-[var(--muted)]'"
+                @click="manualGuideArch = 'arm64'"
+              >
+                Linux ARM64 (aarch64)
               </button>
             </div>
 

@@ -20,6 +20,18 @@ fi
 
 ALCOROPS_APPS_ROOT="${ALCOROPS_APPS_ROOT:-/data/ai/apps}"
 ALCOROPS_MODELS_ROOT="${ALCOROPS_MODELS_ROOT:-/data/ai/models}"
+ALCOROPS_BENCH_ROOT="${ALCOROPS_BENCH_ROOT:-/data/ai/bench}"
+
+if ! docker compose version >/dev/null 2>&1; then
+  echo "WARN: 'docker compose' plugin not found in PATH; install docker-compose-plugin before deploying services." >&2
+fi
+
+if [ -f /usr/local/bin/alcorops-agent ]; then
+  cp -f /usr/local/bin/alcorops-agent /usr/local/bin/alcorops-agent.bak
+fi
+if [ -f /etc/alcorops-agent/agent.env ]; then
+  cp -f /etc/alcorops-agent/agent.env /etc/alcorops-agent/agent.env.bak
+fi
 
 install -m 0755 "$BIN_SRC" /usr/local/bin/alcorops-agent
 mkdir -p /etc/alcorops-agent
@@ -29,6 +41,7 @@ ALCOROPS_NODE_ID=${ALCOROPS_NODE_ID}
 ALCOROPS_AGENT_TOKEN=${ALCOROPS_AGENT_TOKEN}
 ALCOROPS_APPS_ROOT=${ALCOROPS_APPS_ROOT}
 ALCOROPS_MODELS_ROOT=${ALCOROPS_MODELS_ROOT}
+ALCOROPS_BENCH_ROOT=${ALCOROPS_BENCH_ROOT}
 EOF
 chmod 0600 /etc/alcorops-agent/agent.env
 

@@ -15,11 +15,14 @@ import { useToastStore } from './toast'
 
 export type SseStatus = 'disconnected' | 'connecting' | 'live' | 'reconnecting'
 
-const ACTION_LABEL: Record<InstanceActionType, string> = {
+const ACTION_LABEL: Record<string, string> = {
   start: '启动',
   stop: '停止',
   restart: '重启',
   recreate: '重建',
+  deploy: '部署',
+  rollback: '回滚',
+  bootstrap: '装机',
 }
 
 export const useClusterStore = defineStore('cluster', () => {
@@ -58,6 +61,13 @@ export const useClusterStore = defineStore('cluster', () => {
     return `${nodeId}/${appId}#${instId}`
   }
 
+  function taskKey(task: Task): string {
+    if (task.instance_id) {
+      return instanceTaskKey(task.node_id, task.app_id, task.instance_id)
+    }
+    return `${task.node_id}/${task.app_id}:${task.action}:${task.id}`
+  }
+
   function activeTaskForInstance(nodeId: string, appId: string, instId: string): Task | undefined {
     const key = instanceTaskKey(nodeId, appId, instId)
     const t = runningTasks.value[key]
@@ -89,7 +99,7 @@ export const useClusterStore = defineStore('cluster', () => {
   function startStream() {
     const auth = useAuthStore()
     if (!auth.token) return
-    stopStream()
+    stopStream(false)
     sseState.value = 'connecting'
     streamSub = api.subscribeOverview(auth.token, {
       onOpen: () => {
@@ -105,18 +115,22 @@ export const useClusterStore = defineStore('cluster', () => {
         }
       },
     })
+    void hydrateActiveTasks()
   }
 
-  function stopStream() {
+  function stopStream(clearTasks = false) {
     if (streamSub) {
       streamSub.close()
       streamSub = null
     }
     sseState.value = 'disconnected'
-    for (const timer of taskPollTimers.values()) {
-      window.clearTimeout(timer)
+    if (clearTasks) {
+      for (const timer of taskPollTimers.values()) {
+        window.clearTimeout(timer)
+      }
+      taskPollTimers.clear()
+      runningTasks.value = {}
     }
-    taskPollTimers.clear()
   }
 
   async function refreshNow(showToast = false) {
@@ -143,10 +157,11 @@ export const useClusterStore = defineStore('cluster', () => {
   }
 
   function trackTask(task: Task) {
+    const auth = useAuthStore()
     const toast = useToastStore()
-    const key = instanceTaskKey(task.node_id, task.app_id, task.instance_id)
+    const key = taskKey(task)
 
-    // Cancel any previous polling timer for the same instance so start/stop cannot ping-pong
+    // Cancel any previous polling timer for the same key so actions cannot ping-pong
     const prevTimer = taskPollTimers.get(key)
     if (prevTimer !== undefined) {
       window.clearTimeout(prevTimer)
@@ -154,6 +169,7 @@ export const useClusterStore = defineStore('cluster', () => {
     }
 
     runningTasks.value = { ...runningTasks.value, [key]: task }
+    let consecutiveErrors = 0
 
     const poll = async () => {
       try {
@@ -161,6 +177,7 @@ export const useClusterStore = defineStore('cluster', () => {
           return
         }
         const latest = await api.getTask(task.id)
+        consecutiveErrors = 0
         if (runningTasks.value[key]?.id !== task.id) {
           return
         }
@@ -172,28 +189,55 @@ export const useClusterStore = defineStore('cluster', () => {
         }
         taskPollTimers.delete(key)
         await refreshNow(false)
-        const label = ACTION_LABEL[latest.action as InstanceActionType] || latest.action
+        const label = ACTION_LABEL[latest.action] || latest.action
+        const targetLabel = latest.instance_id
+          ? `${latest.app_id}#${latest.instance_id}`
+          : latest.app_id
         if (latest.status === 'succeeded') {
-          toast.push('success', `${latest.app_id}#${latest.instance_id} ${label}完成`, `${latest.node_id}`)
+          toast.push('success', `${targetLabel} ${label}完成`, `${latest.node_id}`)
         } else if (latest.status === 'cancelled') {
           // Superseded by a newer operation (e.g. force stop); no error toast needed
           return
         } else {
           toast.push(
             'error',
-            `${latest.app_id}#${latest.instance_id} ${label}失败`,
+            `${targetLabel} ${label}失败`,
             latest.error_msg || '请检查容器日志或任务详情',
             7000,
           )
         }
       } catch {
-        taskPollTimers.delete(key)
+        consecutiveErrors++
+        if (auth.token && consecutiveErrors <= 10 && runningTasks.value[key]?.id === task.id) {
+          const backoff = Math.min(10000, 2000 * consecutiveErrors)
+          const id = window.setTimeout(poll, backoff)
+          taskPollTimers.set(key, id)
+        } else {
+          taskPollTimers.delete(key)
+        }
       }
     }
 
     if (task.status === 'running' || task.status === 'pending') {
       const id = window.setTimeout(poll, 1200)
       taskPollTimers.set(key, id)
+    }
+  }
+
+  async function hydrateActiveTasks() {
+    const auth = useAuthStore()
+    if (!auth.token) return
+    try {
+      const list = await api.listTasks(undefined, 50)
+      for (const t of list) {
+        if (t.status !== 'running' && t.status !== 'pending') continue
+        const key = taskKey(t)
+        if (!taskPollTimers.has(key) || runningTasks.value[key]?.id !== t.id) {
+          trackTask(t)
+        }
+      }
+    } catch {
+      // Ignore transient hydration failures
     }
   }
 
@@ -249,6 +293,8 @@ export const useClusterStore = defineStore('cluster', () => {
     startStream,
     stopStream,
     refreshNow,
+    trackTask,
+    hydrateActiveTasks,
     triggerInstanceAction,
     findInstance,
   }

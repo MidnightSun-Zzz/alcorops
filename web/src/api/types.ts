@@ -214,6 +214,8 @@ export interface ActionResponse {
   snapshot_tag?: string
   conflicts?: CardConflict[]
   stopped_conflicts?: string[]
+  restored_instances?: string[]
+  stopped_instances?: string[]
 }
 
 export interface UpdateConfigRequest {
@@ -229,6 +231,7 @@ export interface UpdateConfigResponse {
   applied: boolean
   env_masked: Record<string, string>
   snapshot_tag?: string
+  snapshot_env_masked?: Record<string, string>
   message: string
 }
 
@@ -242,6 +245,83 @@ export interface CreateInstanceRequest {
 export interface RollbackRequest {
   revision: string
   no_wait?: boolean
+  skip_recreate?: boolean
+}
+
+export interface PreflightInstanceReport {
+  instance_id: string
+  ref: string
+  port?: string
+  devices?: string
+  ok: boolean
+  errors?: string[]
+  warnings?: string[]
+  conflicts?: CardConflict[]
+}
+
+export interface PreflightResponse {
+  ok: boolean
+  errors?: string[]
+  warnings?: string[]
+  instances: PreflightInstanceReport[]
+}
+
+export interface InstancePreflightRequest {
+  updates?: Record<string, string>
+  stop_conflicts?: boolean
+}
+
+export interface RollbackPreflightResponse {
+  ok: boolean
+  revision: string
+  errors?: string[]
+  warnings?: string[]
+  recreate_instances: string[]
+  stop_instances: string[]
+  instances: PreflightInstanceReport[]
+}
+
+export interface TaskInstanceProgress {
+  instance_id: string
+  ref: string
+  status: 'pending' | 'config_written' | 'starting' | 'ready' | 'failed' | 'skipped' | string
+  detail?: string
+  error?: string
+  conflicts?: CardConflict[]
+  stopped_conflicts?: string[]
+}
+
+export interface AppTaskProgress {
+  phase: 'preparing' | 'starting' | 'succeeded' | 'failed' | string
+  message: string
+  revision?: string
+  snapshot_tag?: string
+  stopped_instances?: string[]
+  instances: TaskInstanceProgress[]
+}
+
+export interface ArchiveAppRequest {
+  stop_running?: boolean
+  note?: string
+}
+
+export interface ArchiveAppResponse {
+  ok: boolean
+  archive_id: string
+  app_id: string
+  stopped_instances?: string[]
+  message: string
+}
+
+export interface ArchivedAppInfo {
+  archive_id: string
+  app_id: string
+  name: string
+  category?: string
+  runtime?: string
+  instances_count: number
+  note?: string
+  archived_at: string
 }
 
 export interface LogEvent {
@@ -312,6 +392,7 @@ export interface BootstrapNodeRequest {
   rotate_token?: boolean
   apps_root?: string
   models_root?: string
+  bench_root?: string
   use_sudo?: boolean
 }
 

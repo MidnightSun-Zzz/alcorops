@@ -1,28 +1,39 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
+  Activity,
   AlertTriangle,
+  Archive,
   Copy,
   History,
   Layers,
+  Loader2,
   OctagonX,
   Play,
   Plus,
   RotateCcw,
   RotateCw,
   Settings2,
+  ShieldCheck,
   Square,
   Wrench,
   X,
+  XCircle,
 } from 'lucide-vue-next'
 import * as api from '@/api/client'
-import type { AppSummary, InstanceActionType, InstanceSummary, RevisionInfo } from '@/api/types'
+import type {
+  AppSummary,
+  InstanceActionType,
+  InstanceSummary,
+  RevisionInfo,
+  RollbackPreflightResponse,
+} from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { copyText, formatDateTime, formatDeviceLabel, healthMeta, instanceStatusMeta } from '@/utils/format'
 import LogViewer from './LogViewer.vue'
-import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps<{
   open: boolean
@@ -38,6 +49,7 @@ const emit = defineEmits<{
   confirmAction: [payload: { nodeId: string; app: AppSummary; instance: InstanceSummary; action: InstanceActionType; force?: boolean }]
 }>()
 
+const router = useRouter()
 const auth = useAuthStore()
 const cluster = useClusterStore()
 const toast = useToastStore()
@@ -47,7 +59,14 @@ const showMaskedEnv = ref(false)
 const revisions = ref<RevisionInfo[]>([])
 const loadingRevisions = ref(false)
 const rollbackTarget = ref<string | null>(null)
+const rollbackPreflight = ref<RollbackPreflightResponse | null>(null)
+const rollbackPreflightLoading = ref(false)
+const rollbackPreflightError = ref('')
 const rollingBack = ref(false)
+const archiveOpen = ref(false)
+const archiveStopRunning = ref(true)
+const archiveNote = ref('')
+const archiving = ref(false)
 const togglingMulti = ref(false)
 const settingsError = ref('')
 
@@ -101,22 +120,88 @@ async function fetchRevisions() {
   }
 }
 
+async function openRollbackModal(tag: string) {
+  rollbackTarget.value = tag
+  rollbackPreflight.value = null
+  rollbackPreflightError.value = ''
+  rollbackPreflightLoading.value = true
+  try {
+    rollbackPreflight.value = await api.preflightRollback(props.nodeId, props.appId, { revision: tag })
+  } catch (err) {
+    rollbackPreflightError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    rollbackPreflightLoading.value = false
+  }
+}
+
+function closeRollbackModal() {
+  if (rollingBack.value) return
+  rollbackTarget.value = null
+  rollbackPreflight.value = null
+  rollbackPreflightError.value = ''
+}
+
 async function executeRollback() {
   if (!rollbackTarget.value) return
   rollingBack.value = true
   try {
-    const res = await api.rollbackApp(props.nodeId, props.appId, {
+    const task = await api.rollbackAppAsync(props.nodeId, props.appId, {
       revision: rollbackTarget.value,
-      no_wait: true,
+      no_wait: false,
     })
-    toast.push('success', `已触发回滚 ${props.appId}`, res.message || `目标快照 ${rollbackTarget.value}`)
+    cluster.trackTask(task)
+    toast.push('info', `已提交回滚任务 ${props.appId}`, `目标快照 ${rollbackTarget.value}，正在任务中心追踪实例恢复进度`)
     rollbackTarget.value = null
-    await cluster.refreshNow(false)
-    await fetchRevisions()
+    rollbackPreflight.value = null
+    emit('close')
+    void router.push({ path: '/tasks', query: { task: task.id } })
   } catch (err) {
     toast.push('error', '回滚失败', err instanceof Error ? err.message : String(err))
   } finally {
     rollingBack.value = false
+  }
+}
+
+function viewAppTasks() {
+  emit('close')
+  void router.push({ path: '/tasks', query: { q: props.appId } })
+}
+
+const appRunningInstances = computed(() =>
+  (app.value?.instances ?? []).filter((i) => i.status === 'running'),
+)
+
+const appHasLegacyRunning = computed(() =>
+  appRunningInstances.value.some((i) => !i.managed),
+)
+
+function openArchiveModal() {
+  archiveStopRunning.value = appRunningInstances.value.length > 0
+  archiveNote.value = ''
+  archiveOpen.value = true
+}
+
+function closeArchiveModal() {
+  if (archiving.value) return
+  archiveOpen.value = false
+}
+
+async function executeArchive() {
+  if (!app.value) return
+  archiving.value = true
+  try {
+    const res = await api.archiveApp(props.nodeId, props.appId, {
+      stop_running: archiveStopRunning.value,
+      note: archiveNote.value.trim(),
+    })
+    toast.push('success', `服务 ${props.appId} 已归档`, `归档编号: ${res.archive_id}`)
+    archiveOpen.value = false
+    emit('close')
+    await cluster.refreshNow(false)
+  } catch (err) {
+    toast.push('error', '归档服务失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    archiving.value = false
   }
 }
 
@@ -159,7 +244,7 @@ async function handleToggleMultiInstance() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.open && !rollbackTarget.value) {
+  if (e.key === 'Escape' && props.open && !rollbackTarget.value && !archiveOpen.value) {
     emit('close')
   }
 }
@@ -338,6 +423,23 @@ onBeforeUnmount(() => {
                   <span>强制停止</span>
                 </button>
               </template>
+
+              <button
+                type="button"
+                class="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+                @click="viewAppTasks"
+              >
+                <Activity :size="13" />
+                <span>查看任务</span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/35 px-3 text-xs font-medium text-red-300 hover:bg-red-500/12"
+                @click="openArchiveModal"
+              >
+                <Archive :size="13" />
+                <span>下线并归档</span>
+              </button>
             </div>
 
             <!-- Pending Drift Banner -->
@@ -587,7 +689,7 @@ onBeforeUnmount(() => {
                     v-if="auth.canOperate"
                     type="button"
                     class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-amber-500/50 hover:text-amber-200"
-                    @click="rollbackTarget = rev.tag"
+                    @click="openRollbackModal(rev.tag)"
                   >
                     <RotateCcw :size="13" />
                     <span>回滚到此版本</span>
@@ -615,15 +717,188 @@ onBeforeUnmount(() => {
       </aside>
     </Transition>
 
-    <ConfirmDialog
-      :open="Boolean(rollbackTarget)"
-      title="确认回滚服务配置？"
-      :message="`将把 ${appId} 的配置回滚至快照 ${rollbackTarget} 并自动保存当前状态为 pre-rollback 快照，随后重建全部实例容器。`"
-      confirm-text="确认回滚"
-      :danger="true"
-      :busy="rollingBack"
-      @cancel="rollbackTarget = null"
-      @confirm="executeRollback"
-    />
+    <!-- Rollback Preflight & Confirm Modal -->
+    <Transition name="modal-fade">
+      <div
+        v-if="rollbackTarget"
+        class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+        @click.self="closeRollbackModal"
+      >
+        <div class="modal-panel w-full max-w-[500px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-base font-semibold text-[var(--fg)]">确认回滚服务配置</h3>
+              <p class="mono mt-0.5 text-xs text-[var(--muted)]">
+                {{ appId }} · 目标快照 {{ rollbackTarget }}（将自动归档 pre-rollback 快照）
+              </p>
+            </div>
+            <button
+              type="button"
+              class="text-[var(--muted)] hover:text-[var(--fg)]"
+              :disabled="rollingBack"
+              @click="closeRollbackModal"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+
+          <div class="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs">
+            <div v-if="rollbackPreflightLoading" class="flex items-center gap-2 text-[var(--muted)]">
+              <Loader2 :size="14" class="animate-spin text-amber-300" />
+              <span>正在执行回滚前预检（核对快照完整性、多余实例、镜像与端口/卡冲突）…</span>
+            </div>
+
+            <div v-else-if="rollbackPreflightError" class="text-red-300 break-words">
+              回滚预检失败：{{ rollbackPreflightError }}
+            </div>
+
+            <template v-else-if="rollbackPreflight">
+              <div class="flex items-center gap-1.5 font-semibold" :class="rollbackPreflight.ok ? 'text-emerald-300' : 'text-red-300'">
+                <ShieldCheck v-if="rollbackPreflight.ok" :size="14" />
+                <XCircle v-else :size="14" />
+                <span>{{ rollbackPreflight.ok ? '快照与节点资源预检通过' : '发现阻断项，暂无法回滚' }}</span>
+              </div>
+
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-2.5">
+                  <p class="text-[11px] text-[var(--muted)]">将停用并释放资源的实例</p>
+                  <p class="mono mt-1 text-[var(--fg)]">
+                    {{ rollbackPreflight.stop_instances.length > 0 ? rollbackPreflight.stop_instances.map((id) => `#${id}`).join(', ') : '无' }}
+                  </p>
+                </div>
+                <div class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-2.5">
+                  <p class="text-[11px] text-[var(--muted)]">将按快照重建的实例</p>
+                  <p class="mono mt-1 text-[var(--fg)]">
+                    {{ rollbackPreflight.recreate_instances.length > 0 ? rollbackPreflight.recreate_instances.map((id) => `#${id}`).join(', ') : '无' }}
+                  </p>
+                </div>
+              </div>
+
+              <ul v-if="rollbackPreflight.errors?.length" class="space-y-1 text-red-300">
+                <li v-for="(err, idx) in rollbackPreflight.errors" :key="idx">• {{ err }}</li>
+              </ul>
+
+              <div v-for="inst in rollbackPreflight.instances" :key="inst.instance_id" class="space-y-1">
+                <ul v-if="inst.errors?.length" class="space-y-0.5 text-red-300">
+                  <li v-for="(err, idx) in inst.errors" :key="idx">• {{ inst.ref }}: {{ err }}</li>
+                </ul>
+                <ul v-if="inst.warnings?.length" class="space-y-0.5 text-amber-300">
+                  <li v-for="(w, idx) in inst.warnings" :key="idx">! {{ inst.ref }}: {{ w }}</li>
+                </ul>
+              </div>
+            </template>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+              :disabled="rollingBack"
+              @click="closeRollbackModal"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="h-9 rounded-lg border border-red-500/40 bg-red-500/20 px-4 text-xs font-semibold text-red-200 hover:bg-red-500/30 disabled:opacity-45"
+              :disabled="rollingBack || rollbackPreflightLoading || !rollbackPreflight?.ok"
+              @click="executeRollback"
+            >
+              {{ rollingBack ? '提交中…' : '确认回滚并重建' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <!-- Archive App Modal -->
+    <Transition name="modal-fade">
+      <div
+        v-if="archiveOpen && app"
+        class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+        @click.self="closeArchiveModal"
+      >
+        <div class="modal-panel w-full max-w-[480px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-base font-semibold text-[var(--fg)]">下线并归档服务 · {{ app.name || app.id }}</h3>
+              <p class="mono mt-0.5 text-xs text-[var(--muted)]">
+                将把 {{ nodeId }} 上的服务目录移入 .archive/，保留全部快照与配置以便日后恢复
+              </p>
+            </div>
+            <button
+              type="button"
+              class="text-[var(--muted)] hover:text-[var(--fg)]"
+              :disabled="archiving"
+              @click="closeArchiveModal"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+
+          <div class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs">
+            <p class="font-medium text-[var(--fg-2)]">当前实例与占用资源 ({{ app.instances.length }} 个)</p>
+            <div class="space-y-1.5">
+              <div
+                v-for="inst in app.instances"
+                :key="inst.instance_id"
+                class="mono flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] px-2.5 py-1.5 text-[11px]"
+              >
+                <span class="text-[var(--fg)]">{{ inst.ref }}</span>
+                <span class="text-[var(--muted)]">
+                  {{ inst.status }} · {{ inst.port ? `:${inst.port}` : '无端口' }} · {{ inst.devices || 'CPU' }}
+                </span>
+              </div>
+            </div>
+
+            <div
+              v-if="appHasLegacyRunning"
+              class="rounded-lg border border-red-500/35 bg-red-500/10 p-2.5 text-[11px] text-red-200"
+            >
+              检测到运行中的非平台纳管 (legacy) 容器，禁止自动停止与归档，请先在宿主机手工停服。
+            </div>
+
+            <label class="flex items-start gap-2 pt-1 text-[11.5px] text-[var(--fg-2)] cursor-pointer select-none">
+              <input
+                v-model="archiveStopRunning"
+                type="checkbox"
+                :disabled="appHasLegacyRunning"
+                class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]"
+              />
+              <span>归档前停止并移除容器以释放加速卡与端口（<span class="mono">stop_running</span>）</span>
+            </label>
+
+            <div class="space-y-1 pt-1">
+              <label class="block text-[11px] text-[var(--muted)]">下线备注（可选）</label>
+              <input
+                v-model="archiveNote"
+                type="text"
+                placeholder="例如 已迁移至新节点 / 临时下线归档"
+                class="h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs text-[var(--fg)]"
+              />
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+              :disabled="archiving"
+              @click="closeArchiveModal"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="h-9 rounded-lg border border-red-500/40 bg-red-500/20 px-4 text-xs font-semibold text-red-200 hover:bg-red-500/30 disabled:opacity-45"
+              :disabled="archiving || appHasLegacyRunning || (appRunningInstances.length > 0 && !archiveStopRunning)"
+              @click="executeArchive"
+            >
+              {{ archiving ? '归档中…' : '确认下线并归档' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </Teleport>
 </template>

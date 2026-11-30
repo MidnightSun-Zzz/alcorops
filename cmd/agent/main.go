@@ -69,7 +69,7 @@ func main() {
 			log.Println("alcorops-agent shutting down")
 			return
 		}
-		err := runSession(ctx, *serverURL, *nodeID, *token, *hbInterval, mgr, router)
+		err := runSession(ctx, *serverURL, *nodeID, *token, *benchRoot, *hbInterval, mgr, router)
 		if ctx.Err() != nil {
 			log.Println("alcorops-agent stopped")
 			return
@@ -91,7 +91,7 @@ func main() {
 
 func runSession(
 	ctx context.Context,
-	serverURL, nodeID, token string,
+	serverURL, nodeID, token, benchRoot string,
 	hbInterval time.Duration,
 	mgr *apps.Manager,
 	router http.Handler,
@@ -132,7 +132,7 @@ func runSession(
 	// Periodic heartbeat loop back to control plane over the same yamux session
 	hbClient := tunnel.NewHTTPClient(sess, 10*time.Second)
 	go func() {
-		sendHeartbeat(sessCtx, hbClient, nodeID, mgr)
+		sendHeartbeat(sessCtx, hbClient, nodeID, benchRoot, mgr)
 		ticker := time.NewTicker(hbInterval)
 		defer ticker.Stop()
 		for {
@@ -140,7 +140,7 @@ func runSession(
 			case <-sessCtx.Done():
 				return
 			case <-ticker.C:
-				sendHeartbeat(sessCtx, hbClient, nodeID, mgr)
+				sendHeartbeat(sessCtx, hbClient, nodeID, benchRoot, mgr)
 			}
 		}
 	}()
@@ -149,18 +149,17 @@ func runSession(
 	return httpSrv.Serve(sess)
 }
 
-func sendHeartbeat(ctx context.Context, cli *http.Client, nodeID string, mgr *apps.Manager) {
+func sendHeartbeat(ctx context.Context, cli *http.Client, nodeID, benchRoot string, mgr *apps.Manager) {
 	hbCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
 	host, _ := os.Hostname()
-	hw, err := mgr.HardwareWithOwners(hbCtx)
-	if err != nil {
-		log.Printf("heartbeat hardware probe error: %v", err)
+	hw, appList, hwErr, appErr := mgr.CollectHeartbeat(hbCtx)
+	if hwErr != nil {
+		log.Printf("heartbeat hardware probe error: %v", hwErr)
 	}
-	appList, err := mgr.DiscoverApps(hbCtx)
-	if err != nil {
-		log.Printf("heartbeat app discovery error: %v", err)
+	if appErr != nil {
+		log.Printf("heartbeat app discovery error: %v", appErr)
 	}
 	for i := range appList {
 		appList[i].NodeID = nodeID
@@ -170,6 +169,9 @@ func sendHeartbeat(ctx context.Context, cli *http.Client, nodeID string, mgr *ap
 		NodeID:       nodeID,
 		AgentVersion: version.Version,
 		Hostname:     host,
+		AppsRoot:     mgr.AppsRoot,
+		ModelsRoot:   mgr.ModelsRoot,
+		BenchRoot:    benchRoot,
 		Timestamp:    time.Now().UTC(),
 		Hardware:     hw,
 		Apps:         appList,

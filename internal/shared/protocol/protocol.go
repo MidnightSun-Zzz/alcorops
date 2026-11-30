@@ -81,6 +81,9 @@ type HeartbeatPayload struct {
 	NodeID       string           `json:"node_id"`
 	AgentVersion string           `json:"agent_version"`
 	Hostname     string           `json:"hostname"`
+	AppsRoot     string           `json:"apps_root,omitempty"`
+	ModelsRoot   string           `json:"models_root,omitempty"`
+	BenchRoot    string           `json:"bench_root,omitempty"`
 	Timestamp    time.Time        `json:"timestamp"`
 	Hardware     HardwareSnapshot `json:"hardware"`
 	Apps         []AppSummary     `json:"apps"`
@@ -108,11 +111,13 @@ type ActionRequest struct {
 }
 
 type ActionResponse struct {
-	OK               bool           `json:"ok"`
-	Message          string         `json:"message"`
-	SnapshotTag      string         `json:"snapshot_tag,omitempty"`
-	Conflicts        []CardConflict `json:"conflicts,omitempty"`
-	StoppedConflicts []string       `json:"stopped_conflicts,omitempty"`
+	OK                bool           `json:"ok"`
+	Message           string         `json:"message"`
+	SnapshotTag       string         `json:"snapshot_tag,omitempty"`
+	Conflicts         []CardConflict `json:"conflicts,omitempty"`
+	StoppedConflicts  []string       `json:"stopped_conflicts,omitempty"`
+	RestoredInstances []string       `json:"restored_instances,omitempty"`
+	StoppedInstances  []string       `json:"stopped_instances,omitempty"`
 }
 
 type UpdateConfigRequest struct {
@@ -124,11 +129,12 @@ type UpdateConfigRequest struct {
 }
 
 type UpdateConfigResponse struct {
-	OK          bool              `json:"ok"`
-	Applied     bool              `json:"applied"`
-	EnvMasked   map[string]string `json:"env_masked"`
-	SnapshotTag string            `json:"snapshot_tag,omitempty"`
-	Message     string            `json:"message"`
+	OK                bool              `json:"ok"`
+	Applied           bool              `json:"applied"`
+	EnvMasked         map[string]string `json:"env_masked"`
+	SnapshotTag       string            `json:"snapshot_tag,omitempty"`
+	SnapshotEnvMasked map[string]string `json:"snapshot_env_masked,omitempty"`
+	Message           string            `json:"message"`
 }
 
 type CreateInstanceRequest struct {
@@ -147,8 +153,9 @@ type RevisionInfo struct {
 }
 
 type RollbackRequest struct {
-	Revision string `json:"revision"`
-	NoWait   bool   `json:"no_wait,omitempty"`
+	Revision     string `json:"revision"`
+	NoWait       bool   `json:"no_wait,omitempty"`
+	SkipRecreate bool   `json:"skip_recreate,omitempty"`
 }
 
 type ModelDirInfo struct {
@@ -198,6 +205,58 @@ type ValidationResult struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
+type PreflightInstanceReport struct {
+	InstanceID string         `json:"instance_id"`
+	Ref        string         `json:"ref"`
+	Port       string         `json:"port,omitempty"`
+	Devices    string         `json:"devices,omitempty"`
+	OK         bool           `json:"ok"`
+	Errors     []string       `json:"errors,omitempty"`
+	Warnings   []string       `json:"warnings,omitempty"`
+	Conflicts  []CardConflict `json:"conflicts,omitempty"`
+}
+
+type PreflightResponse struct {
+	OK        bool                      `json:"ok"`
+	Errors    []string                  `json:"errors,omitempty"`
+	Warnings  []string                  `json:"warnings,omitempty"`
+	Instances []PreflightInstanceReport `json:"instances"`
+}
+
+type InstancePreflightRequest struct {
+	Updates       map[string]string `json:"updates,omitempty"`
+	StopConflicts bool              `json:"stop_conflicts,omitempty"`
+}
+
+type RollbackPreflightResponse struct {
+	OK                bool                      `json:"ok"`
+	Revision          string                    `json:"revision"`
+	Errors            []string                  `json:"errors,omitempty"`
+	Warnings          []string                  `json:"warnings,omitempty"`
+	RecreateInstances []string                  `json:"recreate_instances"`
+	StopInstances     []string                  `json:"stop_instances"`
+	Instances         []PreflightInstanceReport `json:"instances"`
+}
+
+type TaskInstanceProgress struct {
+	InstanceID       string         `json:"instance_id"`
+	Ref              string         `json:"ref"`
+	Status           string         `json:"status"` // pending | config_written | starting | ready | failed | skipped
+	Detail           string         `json:"detail,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	Conflicts        []CardConflict `json:"conflicts,omitempty"`
+	StoppedConflicts []string       `json:"stopped_conflicts,omitempty"`
+}
+
+type AppTaskProgress struct {
+	Phase            string                 `json:"phase"` // preparing | starting | succeeded | failed
+	Message          string                 `json:"message"`
+	Revision         string                 `json:"revision,omitempty"`
+	SnapshotTag      string                 `json:"snapshot_tag,omitempty"`
+	StoppedInstances []string               `json:"stopped_instances,omitempty"`
+	Instances        []TaskInstanceProgress `json:"instances"`
+}
+
 type UpdateAppSettingsRequest struct {
 	MultiInstance *bool   `json:"multi_instance,omitempty"`
 	Name          *string `json:"name,omitempty"`
@@ -224,6 +283,7 @@ type BootstrapNodeRequest struct {
 	RotateToken bool   `json:"rotate_token,omitempty"`
 	AppsRoot    string `json:"apps_root,omitempty"`
 	ModelsRoot  string `json:"models_root,omitempty"`
+	BenchRoot   string `json:"bench_root,omitempty"`
 	UseSudo     bool   `json:"use_sudo,omitempty"`
 }
 
@@ -232,4 +292,28 @@ type BootstrapStep struct {
 	Label  string `json:"label"`
 	Status string `json:"status"` // pending | running | done | failed
 	Detail string `json:"detail,omitempty"`
+}
+
+type ArchiveAppRequest struct {
+	StopRunning bool   `json:"stop_running,omitempty"`
+	Note        string `json:"note,omitempty"`
+}
+
+type ArchiveAppResponse struct {
+	OK               bool     `json:"ok"`
+	ArchiveID        string   `json:"archive_id"`
+	AppID            string   `json:"app_id"`
+	StoppedInstances []string `json:"stopped_instances,omitempty"`
+	Message          string   `json:"message"`
+}
+
+type ArchivedAppInfo struct {
+	ArchiveID      string    `json:"archive_id"`
+	AppID          string    `json:"app_id"`
+	Name           string    `json:"name"`
+	Category       string    `json:"category,omitempty"`
+	Runtime        string    `json:"runtime,omitempty"`
+	InstancesCount int       `json:"instances_count"`
+	Note           string    `json:"note,omitempty"`
+	ArchivedAt     time.Time `json:"archived_at"`
 }

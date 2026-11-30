@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
   Cpu,
   Download,
   Gauge,
+  KeyRound,
   LogOut,
   RefreshCw,
   Rocket,
   Server,
   ShieldCheck,
   Users,
+  X,
 } from 'lucide-vue-next'
+import * as api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
+import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatClock, mibToGiB } from '@/utils/format'
 
 const props = withDefaults(
@@ -38,6 +42,58 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const cluster = useClusterStore()
+const toast = useToastStore()
+
+const pwdModalOpen = ref(false)
+const pwdBusy = ref(false)
+const pwdForm = reactive({
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+})
+
+function openPwdModal() {
+  pwdForm.oldPassword = ''
+  pwdForm.newPassword = ''
+  pwdForm.confirmPassword = ''
+  pwdModalOpen.value = true
+}
+
+function closePwdModal() {
+  if (pwdBusy.value) return
+  pwdForm.oldPassword = ''
+  pwdForm.newPassword = ''
+  pwdForm.confirmPassword = ''
+  pwdModalOpen.value = false
+}
+
+async function handleChangePassword() {
+  if (!pwdForm.oldPassword) {
+    toast.push('warn', '请输入当前密码')
+    return
+  }
+  if (pwdForm.newPassword.length < 6) {
+    toast.push('warn', '新密码至少需要 6 位字符')
+    return
+  }
+  if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+    toast.push('warn', '两次输入的新密码不一致')
+    return
+  }
+  pwdBusy.value = true
+  try {
+    await api.changePassword(pwdForm.oldPassword, pwdForm.newPassword)
+    toast.push('success', '密码修改成功')
+    pwdForm.oldPassword = ''
+    pwdForm.newPassword = ''
+    pwdForm.confirmPassword = ''
+    pwdModalOpen.value = false
+  } catch (err) {
+    toast.push('error', '修改密码失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    pwdBusy.value = false
+  }
+}
 
 const onlineCount = computed(
   () => cluster.nodes.filter((n) => n.online && n.node.status !== 'maintenance').length,
@@ -81,7 +137,7 @@ function selectNodeScope(nodeId: string) {
 }
 
 function handleLogout() {
-  cluster.stopStream()
+  cluster.stopStream(true)
   auth.logout()
   void router.push('/login')
 }
@@ -303,15 +359,26 @@ function handleRefresh() {
               {{ auth.user?.role || 'viewer' }}
             </span>
           </div>
-          <button
-            type="button"
-            class="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--fg)]"
-            title="退出登录"
-            aria-label="退出登录"
-            @click="handleLogout"
-          >
-            <LogOut :size="14" />
-          </button>
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--fg)]"
+              title="修改密码"
+              aria-label="修改密码"
+              @click="openPwdModal"
+            >
+              <KeyRound :size="14" />
+            </button>
+            <button
+              type="button"
+              class="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--fg)]"
+              title="退出登录"
+              aria-label="退出登录"
+              @click="handleLogout"
+            >
+              <LogOut :size="14" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -325,6 +392,15 @@ function handleRefresh() {
           <Download :size="13" />
           <span>Skill</span>
         </a>
+        <button
+          type="button"
+          class="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--muted)]"
+          title="修改密码"
+          aria-label="修改密码"
+          @click="openPwdModal"
+        >
+          <KeyRound :size="14" />
+        </button>
         <button
           type="button"
           class="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--muted)]"
@@ -394,5 +470,84 @@ function handleRefresh() {
         <slot />
       </main>
     </div>
+
+    <!-- Self-Service Change Password Modal -->
+    <Teleport to="body">
+      <Transition name="modal-fade">
+        <div
+          v-if="pwdModalOpen"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+          @click.self="closePwdModal"
+        >
+          <form
+            class="modal-panel w-full max-w-[400px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5"
+            @submit.prevent="handleChangePassword"
+          >
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-semibold">修改密码 · {{ auth.user?.username }}</h3>
+              <button
+                type="button"
+                class="text-[var(--muted)] hover:text-[var(--fg)]"
+                :disabled="pwdBusy"
+                @click="closePwdModal"
+              >
+                <X :size="16" />
+              </button>
+            </div>
+            <div class="space-y-3">
+              <div class="space-y-1">
+                <label class="block text-xs font-medium text-[var(--fg-2)]">当前密码</label>
+                <input
+                  v-model="pwdForm.oldPassword"
+                  type="password"
+                  required
+                  autocomplete="current-password"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs"
+                />
+              </div>
+              <div class="space-y-1">
+                <label class="block text-xs font-medium text-[var(--fg-2)]">新密码（≥6位）</label>
+                <input
+                  v-model="pwdForm.newPassword"
+                  type="password"
+                  required
+                  minlength="6"
+                  autocomplete="new-password"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs"
+                />
+              </div>
+              <div class="space-y-1">
+                <label class="block text-xs font-medium text-[var(--fg-2)]">确认新密码</label>
+                <input
+                  v-model="pwdForm.confirmPassword"
+                  type="password"
+                  required
+                  minlength="6"
+                  autocomplete="new-password"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs"
+                />
+              </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs"
+                :disabled="pwdBusy"
+                @click="closePwdModal"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                class="h-9 rounded-lg bg-[var(--accent-fill)] px-4 text-xs font-semibold text-white disabled:opacity-50"
+                :disabled="pwdBusy"
+              >
+                {{ pwdBusy ? '保存中…' : '确认修改' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
