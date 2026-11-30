@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
                 :value="u.role"
                 :disabled="u.id === auth.user?.id || isLastActiveAdmin(u)"
                 :title="isLastActiveAdmin(u) ? '系统至少保留一名启用状态的管理员' : undefined"
-                class="mono h-7 rounded-md border border-[var(--border)] bg-[#0B0B0E] px-2 text-xs text-[var(--fg-2)] disabled:opacity-55"
+                class="mono h-7 rounded-md border border-[var(--border)] bg-[var(--field)] px-2 text-xs text-[var(--fg-2)] disabled:opacity-55"
                 @change="handleRoleChange(u, ($event.target as HTMLSelectElement).value as UserRole)"
               >
                 <option value="admin">admin</option>
@@ -219,7 +219,7 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="createUserOpen"
-          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
           @click.self="createUserOpen = false"
         >
           <form
@@ -235,15 +235,15 @@ onBeforeUnmount(() => {
             <div class="space-y-3">
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">用户名</label>
-                <input v-model="newUser.username" type="text" required class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newUser.username" type="text" required class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">初始密码（≥6位）</label>
-                <input v-model="newUser.password" type="password" required minlength="6" class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newUser.password" type="password" required minlength="6" class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">角色</label>
-                <select v-model="newUser.role" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs">
+                <select v-model="newUser.role" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs">
                   <option value="admin">admin（全权管理）</option>
                   <option value="operator">operator（运维启停/改配）</option>
                   <option value="viewer">viewer（只读观测）</option>
@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="resetPwdUser"
-          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
           @click.self="resetPwdUser = null"
         >
           <form
@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="space-y-1">
               <label class="block text-xs font-medium text-[var(--fg-2)]">新密码（≥6位）</label>
-              <input v-model="newPassword" type="password" required minlength="6" class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+              <input v-model="newPassword" type="password" required minlength="6" class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
             </div>
             <div class="flex justify-end gap-2 pt-1">
               <button type="button" class="h-9 rounded-lg border border-[var(--border)] px-3.5 text-xs" @click="resetPwdUser = null">取消</button>

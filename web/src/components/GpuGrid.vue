@@ -145,7 +145,7 @@ function cardTooltip(card: CardMetrics, accel: string): string {
           </span>
           <span
             v-if="!no.online"
-            class="mono rounded border border-[var(--border-soft)] bg-[#0B0B0E] px-1.5 py-0.5 text-[10px] text-[var(--muted)]"
+            class="mono rounded border border-[var(--border-soft)] bg-[var(--field)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]"
           >
             离线 · {{ formatDateTime(no.hardware?.collected_at || no.node.last_seen_at) }}
           </span>

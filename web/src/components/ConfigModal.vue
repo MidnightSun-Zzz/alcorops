@@ -293,13 +293,13 @@ onBeforeUnmount(() => {
     <Transition name="modal-fade">
       <div
         v-if="open && app && instance"
-        class="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+        class="fixed inset-0 z-[70] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
         @click.self="!saving && emit('close')"
       >
         <div
-          class="modal-panel flex max-h-[90vh] w-full max-w-[880px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_24px_64px_rgba(0,0,0,0.7)]"
+          class="modal-panel flex max-h-[90vh] w-full max-w-[880px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_24px_64px_var(--shadow-lg)]"
         >
           <!-- Head -->
           <div class="flex items-start justify-between gap-4 border-b border-[var(--border-soft)] px-6 py-4">
@@ -360,7 +360,7 @@ onBeforeUnmount(() => {
                         :class="
                           selectedDeviceIndices(field.key).includes(card.index)
                             ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
-                            : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
+                            : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
                         "
                         @click="toggleDevice(field.key, card.index)"
                       >
@@ -389,7 +389,7 @@ onBeforeUnmount(() => {
                       v-model="form[field.key]"
                       type="text"
                       placeholder="例如 0,1"
-                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px] text-[var(--fg)]"
+                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px] text-[var(--fg)]"
                     />
                     <p class="text-[11px] text-[var(--muted)]">
                       勾选加速卡时将自动联动更新 <span class="mono">SVC_TP_SIZE</span>（可在下方手动覆写）。
@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
                     <select
                       :id="`cfg-${field.key}`"
                       v-model="form[field.key]"
-                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px] text-[var(--fg)]"
+                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px] text-[var(--fg)]"
                     >
                       <option v-for="opt in field.options" :key="opt" :value="opt">
                         {{ opt }}
@@ -416,7 +416,7 @@ onBeforeUnmount(() => {
                       v-model="form[field.key]"
                       type="text"
                       :list="`datalist-${field.key}`"
-                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px] text-[var(--fg)]"
+                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px] text-[var(--fg)]"
                     />
                     <datalist :id="`datalist-${field.key}`">
                       <option v-for="tag in imageOptions" :key="tag" :value="tag" />
@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
                       type="text"
                       :inputmode="field.type === 'port' || field.type === 'int' ? 'numeric' : field.type === 'float' ? 'decimal' : undefined"
                       :placeholder="original[field.key] === '***' ? '保持 *** 不变或输入新值' : ''"
-                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px] text-[var(--fg)]"
+                      class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px] text-[var(--fg)]"
                     />
                   </template>
                 </div>
@@ -450,7 +450,7 @@ onBeforeUnmount(() => {
                 <div
                   v-for="diff in changedEntries"
                   :key="diff.key"
-                  class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-2.5 text-xs"
+                  class="rounded-lg border border-[var(--border-soft)] bg-[var(--field)] p-2.5 text-xs"
                 >
                   <div class="font-medium text-[var(--fg)]">
                     {{ diff.label }}
@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <div class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-3 text-xs space-y-2">
+              <div class="rounded-lg border border-[var(--border-soft)] bg-[var(--field)] p-3 text-xs space-y-2">
                 <div class="flex items-center justify-between gap-2">
                   <span class="flex items-center gap-1.5 font-medium text-[var(--fg-2)]">
                     <Layers :size="13" class="text-[var(--accent-ink)]" />
@@ -488,7 +488,7 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Node-side Preflight -->
-              <div class="space-y-2 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-3 text-xs">
+              <div class="space-y-2 rounded-lg border border-[var(--border-soft)] bg-[var(--field)] p-3 text-xs">
                 <div class="flex items-center justify-between gap-2">
                   <span class="flex items-center gap-1.5 font-medium text-[var(--fg-2)]">
                     <Loader2 v-if="preflightLoading" :size="13" class="animate-spin text-amber-300" />
@@ -529,7 +529,7 @@ onBeforeUnmount(() => {
                   <input
                     v-model="stopConflicts"
                     type="checkbox"
-                    class="mt-0.5 h-3.5 w-3.5 rounded border-[var(--border)] bg-[#0B0B0E]"
+                    class="mt-0.5 h-3.5 w-3.5 rounded border-[var(--border)] bg-[var(--field)]"
                   />
                   <span>重建前自动停止冲突的 AlcorOps 纳管实例</span>
                 </label>
@@ -542,7 +542,7 @@ onBeforeUnmount(() => {
                   v-model="note"
                   type="text"
                   placeholder="例如 调整卡号至 2,3 提升显存上限"
-                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                 />
               </div>
 

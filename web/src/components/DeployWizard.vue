@@ -758,7 +758,7 @@ onMounted(async () => {
             :class="
               selectedNodeId === no.node.id
                 ? 'border-[#7042B3] bg-[#7042B3]/16 text-[var(--fg)]'
-                : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
+                : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
             "
             @click="onSelectNode(no.node.id)"
           >
@@ -804,7 +804,7 @@ onMounted(async () => {
             </p>
           </div>
           <label class="flex items-center gap-2 text-xs text-[var(--fg-2)] cursor-pointer select-none">
-            <input v-model="showAllTemplates" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
+            <input v-model="showAllTemplates" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[var(--field)]" />
             <span>显示全部模板 ({{ templates.length }})</span>
           </label>
         </div>
@@ -820,7 +820,7 @@ onMounted(async () => {
             :class="
               selectedTemplateId === tpl.id
                 ? 'border-[#7042B3] bg-[#7042B3]/16'
-                : 'border-[var(--border)] bg-[#0B0B0E] hover:border-[var(--border-strong)]'
+                : 'border-[var(--border)] bg-[var(--field)] hover:border-[var(--border-strong)]'
             "
             @click="onSelectTemplate(tpl)"
           >
@@ -888,7 +888,7 @@ onMounted(async () => {
                 <select
                   id="wiz-image-select"
                   :value="imageOptions.some((o) => o.tag === form.image) ? form.image : ''"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                   @change="form.image = ($event.target as HTMLSelectElement).value"
                 >
                   <option value="" disabled>选择节点本地离线镜像…</option>
@@ -900,7 +900,7 @@ onMounted(async () => {
                   v-model="form.image"
                   type="text"
                   placeholder="或输入本地镜像 Tag，如 local/vllm:latest"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                 />
               </div>
             </div>
@@ -914,7 +914,7 @@ onMounted(async () => {
                 <select
                   id="wiz-model-select"
                   :value="modelDirOptions.some((m) => m.path === form.modelHostDir) ? form.modelHostDir : ''"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                   @change="onPickModelDir(($event.target as HTMLSelectElement).value)"
                 >
                   <option value="" disabled>选择节点模型权重目录…</option>
@@ -926,7 +926,7 @@ onMounted(async () => {
                   v-model="form.modelHostDir"
                   type="text"
                   placeholder="/data/ai/models/..."
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                 />
               </div>
             </div>
@@ -938,7 +938,7 @@ onMounted(async () => {
                 v-model="form.appId"
                 type="text"
                 placeholder="例如 qwen3-32b"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
               <p v-if="appIdError" class="text-[11px] text-red-400">{{ appIdError }}</p>
             </div>
@@ -950,7 +950,7 @@ onMounted(async () => {
                 v-model="form.appName"
                 type="text"
                 placeholder="例如 Qwen3-32B (vLLM)"
-                class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -961,7 +961,7 @@ onMounted(async () => {
                 v-model="form.port"
                 type="text"
                 inputmode="numeric"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -972,7 +972,7 @@ onMounted(async () => {
                 v-model="form.internalPort"
                 type="text"
                 inputmode="numeric"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -983,7 +983,7 @@ onMounted(async () => {
                 v-model="form.containerPort"
                 type="text"
                 inputmode="numeric"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -994,7 +994,7 @@ onMounted(async () => {
                 v-model="form.pipeline"
                 type="text"
                 placeholder="OCR"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -1005,7 +1005,7 @@ onMounted(async () => {
                 v-model="form.servedModelName"
                 type="text"
                 placeholder="默认同服务 ID"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -1015,7 +1015,7 @@ onMounted(async () => {
                 id="wiz-api-key"
                 v-model="form.apiKey"
                 type="text"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -1027,7 +1027,7 @@ onMounted(async () => {
                   v-model="form.maxModelLen"
                   type="text"
                   inputmode="numeric"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                 />
               </div>
 
@@ -1037,7 +1037,7 @@ onMounted(async () => {
                   id="wiz-gpu-util"
                   v-model="form.gpuMemUtil"
                   type="text"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
                 />
               </div>
             </template>
@@ -1048,7 +1048,7 @@ onMounted(async () => {
                 id="wiz-version"
                 v-model="form.version"
                 type="text"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -1057,7 +1057,7 @@ onMounted(async () => {
               <select
                 id="wiz-restart"
                 v-model="form.restartPolicy"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               >
                 <option value="unless-stopped">unless-stopped</option>
                 <option value="no">no</option>
@@ -1071,7 +1071,7 @@ onMounted(async () => {
                 v-model="form.extraArgs"
                 type="text"
                 placeholder="例如 --enable-chunked-prefill"
-                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs text-[var(--fg)]"
+                class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs text-[var(--fg)]"
               />
             </div>
           </div>
@@ -1096,7 +1096,7 @@ onMounted(async () => {
                 :class="
                   !form.multiInstance
                     ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
-                    : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)]'
+                    : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)]'
                 "
                 @click="form.multiInstance = false; form.instanceCount = 1"
               >
@@ -1108,7 +1108,7 @@ onMounted(async () => {
                 :class="
                   form.multiInstance
                     ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
-                    : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)]'
+                    : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)]'
                 "
                 @click="form.multiInstance = true"
               >
@@ -1124,7 +1124,7 @@ onMounted(async () => {
                 type="number"
                 min="1"
                 max="4"
-                class="mono h-8 w-24 rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs text-[var(--fg)]"
+                class="mono h-8 w-24 rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs text-[var(--fg)]"
               />
             </div>
 
@@ -1133,7 +1133,7 @@ onMounted(async () => {
               <div
                 v-for="inst in plannedInstances"
                 :key="inst.instId"
-                class="mono flex items-center justify-between rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] px-2.5 py-1.5 text-[11px]"
+                class="mono flex items-center justify-between rounded-lg border border-[var(--border-soft)] bg-[var(--field)] px-2.5 py-1.5 text-[11px]"
               >
                 <span class="text-[var(--fg)]">#{{ inst.instId }} ({{ inst.project }})</span>
                 <span class="text-[var(--muted)]">
@@ -1165,7 +1165,7 @@ onMounted(async () => {
                 :class="
                   selectedCards.includes(card.index)
                     ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--fg)]'
-                    : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
+                    : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
                 "
                 @click="toggleCard(card.index)"
               >
@@ -1288,7 +1288,7 @@ onMounted(async () => {
             v-model="editedServiceYaml"
             rows="22"
             spellcheck="false"
-            class="mono w-full flex-1 resize-y bg-[#08080A] p-4 text-xs leading-relaxed text-[var(--fg-2)] focus:outline-none"
+            class="mono w-full flex-1 resize-y bg-[var(--code)] p-4 text-xs leading-relaxed text-[var(--fg-2)] focus:outline-none"
             @input="userEditedFiles = true"
           />
           <textarea
@@ -1296,7 +1296,7 @@ onMounted(async () => {
             v-model="editedComposeYaml"
             rows="22"
             spellcheck="false"
-            class="mono w-full flex-1 resize-y bg-[#08080A] p-4 text-xs leading-relaxed text-[var(--fg-2)] focus:outline-none"
+            class="mono w-full flex-1 resize-y bg-[var(--code)] p-4 text-xs leading-relaxed text-[var(--fg-2)] focus:outline-none"
             @input="userEditedFiles = true"
           />
           <textarea
@@ -1304,7 +1304,7 @@ onMounted(async () => {
             v-model="editedEnvFiles[Number(activeFileTab.slice(4))]"
             rows="22"
             spellcheck="false"
-            class="mono w-full flex-1 resize-y bg-[#08080A] p-4 text-xs leading-relaxed text-[var(--fg-2)] focus:outline-none"
+            class="mono w-full flex-1 resize-y bg-[var(--code)] p-4 text-xs leading-relaxed text-[var(--fg-2)] focus:outline-none"
             @input="userEditedFiles = true"
           />
         </div>
@@ -1313,7 +1313,7 @@ onMounted(async () => {
         <aside class="flex flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <h2 class="text-sm font-semibold text-[var(--fg)]">离线规范核查与下发选项</h2>
 
-          <div class="space-y-2 rounded-xl border border-[var(--border-soft)] bg-[#0B0B0E] p-3.5 text-xs">
+          <div class="space-y-2 rounded-xl border border-[var(--border-soft)] bg-[var(--field)] p-3.5 text-xs">
             <div class="flex items-center justify-between">
               <span class="text-[var(--muted)]">目标节点</span>
               <span class="mono text-[var(--fg)]">{{ selectedNodeId }}</span>
@@ -1345,7 +1345,7 @@ onMounted(async () => {
 
           <div class="space-y-3 border-t border-[var(--border-soft)] pt-3">
             <label class="flex items-start gap-2 text-xs text-[var(--fg-2)] cursor-pointer select-none">
-              <input v-model="startNow" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
+              <input v-model="startNow" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[var(--field)]" />
               <span>部署并通过离线静态校验后立即启动（使用 <span class="mono">--pull never</span>）</span>
             </label>
 
@@ -1362,7 +1362,7 @@ onMounted(async () => {
                   v-model="stopConflicts"
                   type="checkbox"
                   :disabled="hasLegacyConflict"
-                  class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]"
+                  class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[var(--field)]"
                 />
                 <span>
                   启动前自动停止冲突的 AlcorOps 纳管服务（<span class="mono">stop_conflicts</span>）
@@ -1375,7 +1375,7 @@ onMounted(async () => {
           </div>
 
           <!-- Node-side Preflight Check -->
-          <div class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3.5 text-xs">
+          <div class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--field)] p-3.5 text-xs">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 font-semibold text-[var(--fg)]">
                 <Loader2 v-if="preflightLoading" :size="14" class="animate-spin text-amber-300" />

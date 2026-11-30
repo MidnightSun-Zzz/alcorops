@@ -393,7 +393,7 @@ onBeforeUnmount(() => {
                       <div
                         v-for="inst in parseAppTaskProgress(t)!.instances"
                         :key="inst.instance_id"
-                        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] px-2.5 py-1.5"
+                        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--field)] px-2.5 py-1.5"
                       >
                         <div class="min-w-0 flex-1 space-y-0.5">
                           <div class="flex items-center gap-1.5">

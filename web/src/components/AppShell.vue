@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next'
 import * as api from '@/api/client'
 import BrandMark from '@/components/BrandMark.vue'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
@@ -452,6 +453,8 @@ function handleRefresh() {
             </span>
           </span>
 
+          <ThemeToggle />
+
           <button
             type="button"
             class="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] bg-transparent text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
@@ -474,7 +477,7 @@ function handleRefresh() {
       <Transition name="modal-fade">
         <div
           v-if="pwdModalOpen"
-          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
           @click.self="closePwdModal"
         >
           <form
@@ -500,7 +503,7 @@ function handleRefresh() {
                   type="password"
                   required
                   autocomplete="current-password"
-                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs"
                 />
               </div>
               <div class="space-y-1">
@@ -511,7 +514,7 @@ function handleRefresh() {
                   required
                   minlength="6"
                   autocomplete="new-password"
-                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs"
                 />
               </div>
               <div class="space-y-1">
@@ -522,7 +525,7 @@ function handleRefresh() {
                   required
                   minlength="6"
                   autocomplete="new-password"
-                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs"
+                  class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs"
                 />
               </div>
             </div>

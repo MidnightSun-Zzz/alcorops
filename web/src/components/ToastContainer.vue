@@ -15,7 +15,7 @@ const toast = useToastStore()
       <div
         v-for="item in toast.items"
         :key="item.id"
-        class="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 shadow-[0_18px_40px_rgba(0,0,0,0.55)]"
+        class="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 shadow-[0_18px_40px_var(--shadow-md)]"
       >
         <span
           class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full"

@@ -5,6 +5,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import type { BenchHardwareSample, BenchRunDetail } from '@/api/types'
 import { useToastStore } from '@/stores/toast'
 import { copyText, formatClock, formatDateTime, mibToGiB, parseDeviceIndices } from '@/utils/format'
+import { useThemeStore } from '@/stores/theme'
 import BenchChart from './BenchChart.vue'
 
 const props = defineProps<{
@@ -12,6 +13,7 @@ const props = defineProps<{
 }>()
 
 const toast = useToastStore()
+const theme = useThemeStore()
 const showRawMarkdown = ref(false)
 
 const cases = computed(() => props.run.cases ?? [])
@@ -44,29 +46,29 @@ const throughputOption = computed<EChartsCoreOption>(() => ({
   backgroundColor: 'transparent',
   tooltip: {
     trigger: 'axis',
-    backgroundColor: '#121216',
-    borderColor: '#26262E',
-    textStyle: { color: '#FAFAFA', fontSize: 12 },
+    backgroundColor: theme.chart.tooltipBg,
+    borderColor: theme.chart.tooltipBorder,
+    textStyle: { color: theme.chart.tooltipText, fontSize: 12 },
   },
-  legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
+  legend: { top: 0, textStyle: { color: theme.chart.legend, fontSize: 11 } },
   grid: { top: 48, right: 54, bottom: 28, left: 54 },
   xAxis: {
     type: 'category',
     data: caseLabels.value,
-    axisLine: { lineStyle: { color: '#26262E' } },
-    axisLabel: { color: '#8E8E9C', fontSize: 11 },
+    axisLine: { lineStyle: { color: theme.chart.axisLine } },
+    axisLabel: { color: theme.chart.axisLabel, fontSize: 11 },
   },
   yAxis: [
     {
       type: 'value',
       name: 'tok/s',
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
-      splitLine: { lineStyle: { color: '#1D1D24' } },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
+      splitLine: { lineStyle: { color: theme.chart.splitLine } },
     },
     {
       type: 'value',
       name: 'req/s',
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
       splitLine: { show: false },
     },
   ],
@@ -102,29 +104,29 @@ const latencyOption = computed<EChartsCoreOption>(() => ({
   backgroundColor: 'transparent',
   tooltip: {
     trigger: 'axis',
-    backgroundColor: '#121216',
-    borderColor: '#26262E',
-    textStyle: { color: '#FAFAFA', fontSize: 12 },
+    backgroundColor: theme.chart.tooltipBg,
+    borderColor: theme.chart.tooltipBorder,
+    textStyle: { color: theme.chart.tooltipText, fontSize: 12 },
   },
-  legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
+  legend: { top: 0, textStyle: { color: theme.chart.legend, fontSize: 11 } },
   grid: { top: 48, right: 54, bottom: 28, left: 54 },
   xAxis: {
     type: 'category',
     data: caseLabels.value,
-    axisLine: { lineStyle: { color: '#26262E' } },
-    axisLabel: { color: '#8E8E9C', fontSize: 11 },
+    axisLine: { lineStyle: { color: theme.chart.axisLine } },
+    axisLabel: { color: theme.chart.axisLabel, fontSize: 11 },
   },
   yAxis: [
     {
       type: 'value',
       name: 'TTFT (s)',
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
-      splitLine: { lineStyle: { color: '#1D1D24' } },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
+      splitLine: { lineStyle: { color: theme.chart.splitLine } },
     },
     {
       type: 'value',
       name: 'TPOT (ms)',
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
       splitLine: { show: false },
     },
   ],
@@ -172,17 +174,17 @@ const hardwareHistoryOption = computed<EChartsCoreOption>(() => {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#121216',
-      borderColor: '#26262E',
-      textStyle: { color: '#FAFAFA', fontSize: 12 },
+      backgroundColor: theme.chart.tooltipBg,
+      borderColor: theme.chart.tooltipBorder,
+      textStyle: { color: theme.chart.tooltipText, fontSize: 12 },
     },
-    legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
+    legend: { top: 0, textStyle: { color: theme.chart.legend, fontSize: 11 } },
     grid: { top: 48, right: 54, bottom: 26, left: 48 },
     xAxis: {
       type: 'category',
       data: times,
-      axisLine: { lineStyle: { color: '#26262E' } },
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
+      axisLine: { lineStyle: { color: theme.chart.axisLine } },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
     },
     yAxis: [
       {
@@ -190,13 +192,13 @@ const hardwareHistoryOption = computed<EChartsCoreOption>(() => {
         name: '%',
         min: 0,
         max: 100,
-        axisLabel: { color: '#8E8E9C', fontSize: 10 },
-        splitLine: { lineStyle: { color: '#1D1D24' } },
+        axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
+        splitLine: { lineStyle: { color: theme.chart.splitLine } },
       },
       {
         type: 'value',
         name: 'W',
-        axisLabel: { color: '#8E8E9C', fontSize: 10 },
+        axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
         splitLine: { show: false },
       },
     ],
@@ -243,7 +245,7 @@ function escHtml(raw: string): string {
 }
 
 function renderInlineMd(line: string): string {
-  return escHtml(line).replace(/`([^`]+)`/g, '<code class="mono rounded bg-[#1F1F26] px-1.5 py-0.5 text-[11px] text-[#C6A9FF]">$1</code>')
+  return escHtml(line).replace(/`([^`]+)`/g, '<code class="mono rounded bg-[var(--surface-3)] px-1.5 py-0.5 text-[11px] text-[var(--accent-ink)]">$1</code>')
 }
 
 const renderedReportHtml = computed(() => {
@@ -496,7 +498,7 @@ function downloadReport() {
       </div>
       <pre
         v-if="showRawMarkdown"
-        class="mono max-h-[320px] overflow-auto rounded-lg border border-[var(--border-soft)] bg-[#08080A] p-3 text-xs text-[var(--fg-2)]"
+        class="mono max-h-[320px] overflow-auto rounded-lg border border-[var(--border-soft)] bg-[var(--code)] p-3 text-xs text-[var(--fg-2)]"
       >{{ run.report_md || '暂无报告' }}</pre>
       <!-- eslint-disable-next-line vue/no-v-html -->
       <div v-else class="max-h-[360px] overflow-y-auto" v-html="renderedReportHtml" />

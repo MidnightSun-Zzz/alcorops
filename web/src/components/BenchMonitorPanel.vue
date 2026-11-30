@@ -12,6 +12,7 @@ import type {
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import { copyText, formatClock, parseDeviceIndices } from '@/utils/format'
+import { useThemeStore } from '@/stores/theme'
 import BenchChart from './BenchChart.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 
@@ -70,6 +71,8 @@ const progressPct = computed(() => {
   return Math.min(96, Math.max(6, Math.round(((doneCount + activeFrac) / totalCases.value) * 100)))
 })
 
+const theme = useThemeStore()
+
 const targetIndices = computed(() => parseDeviceIndices(props.run.devices))
 
 const hardwareOption = computed<EChartsCoreOption>(() => {
@@ -89,20 +92,20 @@ const hardwareOption = computed<EChartsCoreOption>(() => {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#121216',
-      borderColor: '#26262E',
-      textStyle: { color: '#FAFAFA', fontSize: 12 },
+      backgroundColor: theme.chart.tooltipBg,
+      borderColor: theme.chart.tooltipBorder,
+      textStyle: { color: theme.chart.tooltipText, fontSize: 12 },
     },
     legend: {
       top: 0,
-      textStyle: { color: '#C7C7D1', fontSize: 11 },
+      textStyle: { color: theme.chart.legend, fontSize: 11 },
     },
     grid: { top: 48, right: 52, bottom: 26, left: 46 },
     xAxis: {
       type: 'category',
       data: times,
-      axisLine: { lineStyle: { color: '#26262E' } },
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
+      axisLine: { lineStyle: { color: theme.chart.axisLine } },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
     },
     yAxis: [
       {
@@ -110,13 +113,13 @@ const hardwareOption = computed<EChartsCoreOption>(() => {
         name: '%',
         min: 0,
         max: 100,
-        axisLabel: { color: '#8E8E9C', fontSize: 10 },
-        splitLine: { lineStyle: { color: '#1D1D24' } },
+        axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
+        splitLine: { lineStyle: { color: theme.chart.splitLine } },
       },
       {
         type: 'value',
         name: 'W',
-        axisLabel: { color: '#8E8E9C', fontSize: 10 },
+        axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
         splitLine: { show: false },
       },
     ],
@@ -347,7 +350,7 @@ onBeforeUnmount(() => {
         </div>
         <div
           ref="logBoxRef"
-          class="mono h-[250px] overflow-y-auto rounded-lg border border-[var(--border-soft)] bg-[#08080A] p-2.5 text-[11.5px] leading-relaxed"
+          class="mono h-[250px] overflow-y-auto rounded-lg border border-[var(--border-soft)] bg-[var(--code)] p-2.5 text-[11.5px] leading-relaxed"
         >
           <p v-if="logs.length === 0" class="text-[var(--muted)]">等待容器启动与 EvalScope 日志输出...</p>
           <div

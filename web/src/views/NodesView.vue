@@ -730,7 +730,7 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="createNodeOpen"
-          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
           @click.self="closeCreateModal"
         >
           <form
@@ -746,27 +746,27 @@ onBeforeUnmount(() => {
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">节点 ID</label>
-                <input v-model="newNode.id" type="text" required placeholder="gpu-node-01" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.id" type="text" required placeholder="gpu-node-01" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">显示名称</label>
-                <input v-model="newNode.display_name" type="text" placeholder="可选" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.display_name" type="text" placeholder="可选" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 地址</label>
-                <input v-model="newNode.ssh_host" type="text" required placeholder="10.0.0.10" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.ssh_host" type="text" required placeholder="10.0.0.10" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 用户</label>
-                <input v-model="newNode.ssh_user" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.ssh_user" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 端口</label>
-                <input v-model.number="newNode.ssh_port" type="number" min="1" max="65535" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model.number="newNode.ssh_port" type="number" min="1" max="65535" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 密码</label>
-                <input v-model="newNode.password" type="password" autocomplete="new-password" placeholder="可选，免密登录留空" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.password" type="password" autocomplete="new-password" placeholder="可选，免密登录留空" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="sm:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5">
                 <button
@@ -780,25 +780,25 @@ onBeforeUnmount(() => {
                 <div v-if="createJumpOpen" class="grid grid-cols-1 gap-2.5 sm:grid-cols-3 pt-1">
                   <div class="space-y-1">
                     <label class="block text-[11px] text-[var(--muted)]">地址</label>
-                    <input v-model="newNode.jump_host" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model="newNode.jump_host" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
                     <label class="block text-[11px] text-[var(--muted)]">端口</label>
-                    <input v-model.number="newNode.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model.number="newNode.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
                     <label class="block text-[11px] text-[var(--muted)]">用户</label>
-                    <input v-model="newNode.jump_user" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model="newNode.jump_user" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1 sm:col-span-3">
                     <label class="block text-[11px] text-[var(--muted)]">密码</label>
-                    <input v-model="newNode.jump_password" type="password" autocomplete="new-password" placeholder="可选" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model="newNode.jump_password" type="password" autocomplete="new-password" placeholder="可选" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                 </div>
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">服务目录</label>
-                <input v-model="newNode.apps_root" type="text" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="newNode.apps_root" type="text" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
             </div>
             <div v-if="createError" class="rounded-lg border border-red-500/45 bg-red-500/12 px-3 py-2 text-xs text-red-200 break-words">
@@ -830,7 +830,7 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="editNodeTarget"
-          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
           @click.self="closeEditModal"
         >
           <form
@@ -846,56 +846,56 @@ onBeforeUnmount(() => {
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">显示名称</label>
-                <input v-model="editForm.display_name" type="text" required class="h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.display_name" type="text" required class="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 地址</label>
-                <input v-model="editForm.ssh_host" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.ssh_host" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 用户</label>
-                <input v-model="editForm.ssh_user" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.ssh_user" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 端口</label>
-                <input v-model.number="editForm.ssh_port" type="number" min="1" max="65535" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model.number="editForm.ssh_port" type="number" min="1" max="65535" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">SSH 密码</label>
-                <input v-model="editForm.password" type="password" autocomplete="new-password" :placeholder="editNodeTarget.node.has_password ? '已保存，留空不修改' : '可选，免密登录留空'" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.password" type="password" autocomplete="new-password" :placeholder="editNodeTarget.node.has_password ? '已保存，留空不修改' : '可选，免密登录留空'" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="sm:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
                 <div class="text-xs font-medium text-[var(--fg-2)]">跳板机（可选）</div>
                 <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div class="space-y-1">
                     <label class="block text-[11px] text-[var(--muted)]">地址</label>
-                    <input v-model="editForm.jump_host" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model="editForm.jump_host" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
                     <label class="block text-[11px] text-[var(--muted)]">端口</label>
-                    <input v-model.number="editForm.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model.number="editForm.jump_port" type="number" min="1" max="65535" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                   <div class="space-y-1">
                     <label class="block text-[11px] text-[var(--muted)]">用户</label>
-                    <input v-model="editForm.jump_user" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model="editForm.jump_user" type="text" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                   <div v-if="editForm.jump_host.trim()" class="space-y-1 sm:col-span-3">
                     <label class="block text-[11px] text-[var(--muted)]">密码</label>
-                    <input v-model="editForm.jump_password" type="password" autocomplete="new-password" :placeholder="editNodeTarget.node.jump_has_password ? '已保存，留空不修改' : '可选'" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs" />
+                    <input v-model="editForm.jump_password" type="password" autocomplete="new-password" :placeholder="editNodeTarget.node.jump_has_password ? '已保存，留空不修改' : '可选'" class="mono h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs" />
                   </div>
                 </div>
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">服务目录</label>
-                <input v-model="editForm.apps_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.apps_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">模型目录</label>
-                <input v-model="editForm.models_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.models_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
               <div class="space-y-1">
                 <label class="block text-xs font-medium text-[var(--fg-2)]">压测目录</label>
-                <input v-model="editForm.bench_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+                <input v-model="editForm.bench_root" type="text" required class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
               </div>
             </div>
             <div v-if="editError" class="rounded-lg border border-red-500/45 bg-red-500/12 px-3 py-2 text-xs text-red-200 break-words">
@@ -928,13 +928,13 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="bootstrapOpen && bootstrapTargetNode"
-          class="fixed inset-0 z-[76] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          class="fixed inset-0 z-[76] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           @click.self="closeBootstrapModal"
         >
           <form
-            class="modal-panel w-full max-w-[520px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 text-xs shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+            class="modal-panel w-full max-w-[520px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 text-xs shadow-[0_24px_64px_var(--shadow-lg)]"
             @submit.prevent="handleBootstrapSubmit"
           >
             <div class="flex items-start justify-between gap-4">
@@ -959,10 +959,10 @@ onBeforeUnmount(() => {
             </p>
             <div v-else class="space-y-1">
               <label class="block text-xs font-medium text-[var(--fg-2)]">控制面地址</label>
-              <input v-model="bootstrapServerWSURL" type="text" required :disabled="bootstrapBusy || bootstrapDone" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-xs" />
+              <input v-model="bootstrapServerWSURL" type="text" required :disabled="bootstrapBusy || bootstrapDone" class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-xs" />
             </div>
 
-            <div v-if="bootstrapProgress.steps.length > 0" class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3">
+            <div v-if="bootstrapProgress.steps.length > 0" class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--field)] p-3">
               <div
                 v-for="st in bootstrapProgress.steps"
                 :key="st.name"
@@ -1016,12 +1016,12 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="manualGuideNode"
-          class="fixed inset-0 z-[76] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          class="fixed inset-0 z-[76] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           @click.self="manualGuideNode = null"
         >
-          <div class="modal-panel w-full max-w-[680px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+          <div class="modal-panel w-full max-w-[680px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_var(--shadow-lg)]">
             <div class="flex items-start justify-between gap-4">
               <div>
                 <h3 class="text-base font-semibold text-[var(--fg)]">
@@ -1053,7 +1053,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <pre class="mono max-h-72 overflow-auto rounded-xl border border-[var(--border)] bg-[#08080A] p-4 text-[11.5px] leading-relaxed text-[var(--fg-2)] whitespace-pre-wrap break-all">{{ manualInstallCommand(manualGuideNode) }}</pre>
+            <pre class="mono max-h-72 overflow-auto rounded-xl border border-[var(--border)] bg-[var(--code)] p-4 text-[11.5px] leading-relaxed text-[var(--fg-2)] whitespace-pre-wrap break-all">{{ manualInstallCommand(manualGuideNode) }}</pre>
 
             <div class="flex justify-end gap-2">
               <button
@@ -1082,12 +1082,12 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="upgradeOpen && upgradeTargetNode"
-          class="fixed inset-0 z-[76] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          class="fixed inset-0 z-[76] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           @click.self="closeUpgradeModal"
         >
-          <div class="modal-panel w-full max-w-[540px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)] text-xs">
+          <div class="modal-panel w-full max-w-[540px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_var(--shadow-lg)] text-xs">
             <div class="flex items-start justify-between gap-4 border-b border-[var(--border-soft)] pb-3">
               <div>
                 <h3 class="text-base font-semibold text-[var(--fg)]">
@@ -1127,7 +1127,7 @@ onBeforeUnmount(() => {
               {{ upgradeError }}
             </div>
 
-            <div v-if="upgradeProgress.steps.length > 0" class="space-y-2 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3.5">
+            <div v-if="upgradeProgress.steps.length > 0" class="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--field)] p-3.5">
               <div class="flex items-center justify-between">
                 <span class="font-semibold text-[var(--fg)]">升级进度</span>
                 <span class="mono text-[11px] text-[var(--muted)]">{{ upgradeTask?.status }}</span>

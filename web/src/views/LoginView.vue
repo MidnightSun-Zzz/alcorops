@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AlertCircle, Eye, EyeOff, Lock, User as UserIcon } from 'lucide-vue-next'
 import BrandMark from '@/components/BrandMark.vue'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -40,10 +41,12 @@ async function handleSubmit() {
       style="background: radial-gradient(circle at 50% 25%, rgba(112, 66, 179, 0.22), transparent 60%);"
     />
 
+    <ThemeToggle class="absolute top-4 right-4 z-10 sm:top-5 sm:right-6" />
+
     <div class="relative w-full max-w-[400px] space-y-6">
       <!-- Brand header -->
       <div class="flex flex-col items-center gap-3 text-center">
-        <BrandMark :size="48" class="rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.45)]" />
+        <BrandMark :size="48" class="rounded-2xl shadow-[0_12px_32px_var(--shadow-md)]" />
         <div>
           <h1 class="text-[22px] font-semibold tracking-tight text-[var(--fg)]">AlcorOps 模型管理平台</h1>
           <p class="mono mt-1 text-xs tracking-wider text-[var(--muted)] uppercase">
@@ -54,7 +57,7 @@ async function handleSubmit() {
 
       <!-- Login Card -->
       <form
-        class="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_24px_60px_rgba(0,0,0,0.55)]"
+        class="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_24px_60px_var(--shadow-md)]"
         @submit.prevent="handleSubmit"
       >
         <div
@@ -77,7 +80,7 @@ async function handleSubmit() {
               autocomplete="username"
               placeholder="admin"
               autofocus
-              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] pr-3 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
+              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] pr-3 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
             />
           </div>
         </div>
@@ -92,7 +95,7 @@ async function handleSubmit() {
               :type="showPassword ? 'text' : 'password'"
               autocomplete="current-password"
               placeholder="请输入密码"
-              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] pr-10 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
+              class="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] pr-10 pl-9 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] focus:border-[#7042B3]"
             />
             <button
               type="button"

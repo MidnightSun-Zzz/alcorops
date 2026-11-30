@@ -10,12 +10,14 @@ import router from './router'
 import { setUnauthorizedHandler } from './api/client'
 import { useAuthStore } from './stores/auth'
 import { useClusterStore } from './stores/cluster'
+import { useThemeStore } from './stores/theme'
 
 const app = createApp(App)
 const pinia = createPinia()
 
 app.use(pinia)
 app.use(router)
+useThemeStore(pinia)
 
 setUnauthorizedHandler(() => {
   const auth = useAuthStore(pinia)

@@ -47,13 +47,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <Transition name="modal-fade">
       <div
         v-if="open"
-        class="fixed inset-0 z-[80] flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+        class="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
         @click.self="!busy && emit('cancel')"
       >
         <div
-          class="modal-panel w-full max-w-[440px] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_22px_54px_rgba(0,0,0,0.65)]"
+          class="modal-panel w-full max-w-[440px] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_22px_54px_var(--shadow-lg)]"
         >
           <div class="flex items-start justify-between gap-3 border-b border-[var(--border-soft)] px-5 py-4">
             <div class="flex items-center gap-2.5">

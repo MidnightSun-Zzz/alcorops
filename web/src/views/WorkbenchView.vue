@@ -473,12 +473,12 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="conflictState.open && conflictState.instance"
-          class="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+          class="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           @click.self="!conflictState.busy && (conflictState.open = false)"
         >
-          <div class="modal-panel w-full max-w-[520px] overflow-hidden rounded-2xl border border-amber-500/40 bg-[var(--bg-elev)] shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+          <div class="modal-panel w-full max-w-[520px] overflow-hidden rounded-2xl border border-amber-500/40 bg-[var(--bg-elev)] shadow-[0_24px_64px_var(--shadow-lg)]">
             <div class="flex items-start justify-between gap-3 border-b border-[var(--border-soft)] px-5 py-4">
               <div class="flex items-center gap-2.5">
                 <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-amber-500/35 bg-amber-500/12 text-amber-300">
@@ -504,7 +504,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-3 px-5 py-4 text-xs">
-              <div class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[#0B0B0E] p-3">
+              <div class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--field)] p-3">
                 <div
                   v-for="c in conflictState.conflicts"
                   :key="c.index"
@@ -565,12 +565,12 @@ onBeforeUnmount(() => {
       <Transition name="modal-fade">
         <div
           v-if="archivesOpen"
-          class="fixed inset-0 z-[72] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          class="fixed inset-0 z-[72] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           @click.self="archivesOpen = false"
         >
-          <div class="modal-panel w-full max-w-[620px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+          <div class="modal-panel w-full max-w-[620px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5 shadow-[0_24px_64px_var(--shadow-lg)]">
             <div class="flex items-start justify-between gap-3">
               <div>
                 <h3 class="text-base font-semibold text-[var(--fg)]">已归档服务</h3>
@@ -587,7 +587,7 @@ onBeforeUnmount(() => {
               <label class="text-xs text-[var(--fg-2)]">目标在线节点：</label>
               <select
                 v-model="archiveNodeId"
-                class="mono h-8 rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs text-[var(--fg)]"
+                class="mono h-8 rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs text-[var(--fg)]"
                 @change="loadNodeArchives(archiveNodeId)"
               >
                 <option value="" disabled>选择在线节点</option>
@@ -604,7 +604,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="arc in archivesList"
                 :key="arc.archive_id"
-                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-3"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-soft)] bg-[var(--field)] p-3"
               >
                 <div class="min-w-0 space-y-0.5">
                   <div class="flex items-center gap-2">

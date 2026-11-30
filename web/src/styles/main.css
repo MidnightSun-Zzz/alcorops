@@ -20,10 +20,66 @@
   --success: #10B981;
   --warn: #F59E0B;
   --danger: #EF4444;
+  --field: #0B0B0E;
+  --code: #08080A;
+  --faint: #6B6B7A;
+  --scrollbar: #2A2A34;
+  --scrollbar-hover: #3A3A48;
+  --shadow-md: rgba(0, 0, 0, 0.55);
+  --shadow-lg: rgba(0, 0, 0, 0.72);
+  --scrim: rgba(0, 0, 0, 0.7);
+  --inset: rgba(0, 0, 0, 0.3);
+  --accent-tint: #1A1326;
   --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --focus-ring: 0 0 0 3px rgba(112, 66, 179, 0.52);
+}
+
+/* Light theme: brand surfaces from the light wordmark (plum ink, purple accent). */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F6F4FA;
+  --bg-elev: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-2: #F3F0F8;
+  --surface-3: #EAE5F2;
+  --border: #E0DAEA;
+  --border-soft: #EAE6F1;
+  --border-strong: #C9C0D8;
+  --fg: #20182F;
+  --fg-2: #463D56;
+  --muted: #6E667F;
+  --accent-ink: #5A3494;
+  --meter: #7042B3;
+  --field: #FFFFFF;
+  --code: #F7F5FB;
+  --faint: #8A8299;
+  --scrollbar: #D3CCDF;
+  --scrollbar-hover: #B9AFCB;
+  --focus-ring: 0 0 0 3px rgba(112, 66, 179, 0.32);
+  --shadow-md: rgba(32, 24, 47, 0.12);
+  --shadow-lg: rgba(32, 24, 47, 0.18);
+  --scrim: rgba(32, 24, 47, 0.38);
+  --inset: rgba(32, 24, 47, 0.05);
+  --accent-tint: #F1EAFB;
+
+  /* Status text tints are authored for dark surfaces; darken them for contrast. */
+  --color-red-100: oklch(39.6% 0.141 25.723);
+  --color-red-200: oklch(44.4% 0.177 26.899);
+  --color-red-300: oklch(50.5% 0.213 27.518);
+  --color-red-400: oklch(57.7% 0.245 27.325);
+  --color-amber-100: oklch(41.4% 0.112 45.904);
+  --color-amber-200: oklch(47.3% 0.137 46.201);
+  --color-amber-300: oklch(55.5% 0.163 48.998);
+  --color-amber-400: oklch(66.6% 0.179 58.318);
+  --color-emerald-100: oklch(37.8% 0.077 168.94);
+  --color-emerald-200: oklch(43.2% 0.095 166.913);
+  --color-emerald-300: oklch(50.8% 0.118 165.612);
+  --color-emerald-400: oklch(59.6% 0.145 163.225);
+  --color-sky-300: oklch(50% 0.134 242.749);
+  --color-violet-300: oklch(49.1% 0.27 292.581);
+  --color-zinc-300: oklch(37% 0.013 285.805);
 }
 
 @layer base {
@@ -48,7 +104,7 @@
 
   ::selection {
     background: rgba(112, 66, 179, 0.45);
-    color: #fff;
+    color: var(--fg);
   }
 
   :focus-visible {
@@ -172,7 +228,7 @@
   transform: translateY(10px) scale(0.97);
 }
 
-/* Dark custom scrollbar */
+/* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -181,11 +237,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2A2A34;
+  background: var(--scrollbar);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3A3A48;
+  background: var(--scrollbar-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {

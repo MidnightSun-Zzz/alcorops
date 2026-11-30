@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ArrowLeft, Trophy } from 'lucide-vue-next'
 import type { EChartsCoreOption } from 'echarts/core'
 import type { BenchRunDetail } from '@/api/types'
+import { useThemeStore } from '@/stores/theme'
 import BenchChart from './BenchChart.vue'
 
 const props = defineProps<{
@@ -62,6 +63,8 @@ const buckets = computed<CaseBucket[]>(() => {
     }))
 })
 
+const theme = useThemeStore()
+
 function buildSeriesOption(
   yName: string,
   metricPicker: (c: BenchRunDetail['cases'][number]) => number,
@@ -70,22 +73,22 @@ function buildSeriesOption(
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#121216',
-      borderColor: '#26262E',
-      textStyle: { color: '#FAFAFA', fontSize: 12 },
+      backgroundColor: theme.chart.tooltipBg,
+      borderColor: theme.chart.tooltipBorder,
+      textStyle: { color: theme.chart.tooltipText, fontSize: 12 },
     },
     legend: {
       top: 0,
       type: 'scroll',
-      textStyle: { color: '#C7C7D1', fontSize: 11 },
+      textStyle: { color: theme.chart.legend, fontSize: 11 },
     },
     grid: { top: 52, right: 20, bottom: 26, left: 52 },
     xAxis: {
       type: 'category',
       data: buckets.value.map((b) => b.label),
-      axisLine: { lineStyle: { color: '#26262E' } },
+      axisLine: { lineStyle: { color: theme.chart.axisLine } },
       axisLabel: {
-        color: '#8E8E9C',
+        color: theme.chart.axisLabel,
         fontSize: 11,
         interval: buckets.value.length <= 8 ? 0 : 'auto',
       },
@@ -93,8 +96,8 @@ function buildSeriesOption(
     yAxis: {
       type: 'value',
       name: yName,
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
-      splitLine: { lineStyle: { color: '#1D1D24' } },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
+      splitLine: { lineStyle: { color: theme.chart.splitLine } },
     },
     series: props.runs.map((r, idx) => ({
       name: runLabel(r),
@@ -127,17 +130,17 @@ const hardwareCompareOption = computed<EChartsCoreOption>(() => ({
   backgroundColor: 'transparent',
   tooltip: {
     trigger: 'axis',
-    backgroundColor: '#121216',
-    borderColor: '#26262E',
-    textStyle: { color: '#FAFAFA', fontSize: 12 },
+    backgroundColor: theme.chart.tooltipBg,
+    borderColor: theme.chart.tooltipBorder,
+    textStyle: { color: theme.chart.tooltipText, fontSize: 12 },
   },
-  legend: { top: 0, textStyle: { color: '#C7C7D1', fontSize: 11 } },
+  legend: { top: 0, textStyle: { color: theme.chart.legend, fontSize: 11 } },
   grid: { top: 48, right: 44, bottom: 34, left: 48 },
   xAxis: {
     type: 'category',
     data: props.runs.map((r) => runLabel(r)),
-    axisLine: { lineStyle: { color: '#26262E' } },
-    axisLabel: { color: '#8E8E9C', fontSize: 10, interval: 0, width: 160, overflow: 'truncate' },
+    axisLine: { lineStyle: { color: theme.chart.axisLine } },
+    axisLabel: { color: theme.chart.axisLabel, fontSize: 10, interval: 0, width: 160, overflow: 'truncate' },
   },
   yAxis: [
     {
@@ -145,13 +148,13 @@ const hardwareCompareOption = computed<EChartsCoreOption>(() => ({
       name: '%',
       min: 0,
       max: 100,
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
-      splitLine: { lineStyle: { color: '#1D1D24' } },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
+      splitLine: { lineStyle: { color: theme.chart.splitLine } },
     },
     {
       type: 'value',
       name: 'W',
-      axisLabel: { color: '#8E8E9C', fontSize: 10 },
+      axisLabel: { color: theme.chart.axisLabel, fontSize: 10 },
       splitLine: { show: false },
     },
   ],

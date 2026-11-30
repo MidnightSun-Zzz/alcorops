@@ -218,7 +218,7 @@ onBeforeUnmount(() => {
         <select
           v-model.number="tail"
           aria-label="初始行数"
-          class="mono h-7 rounded-md border border-[var(--border)] bg-[#08080A] px-2 text-[11.5px] text-[var(--fg-2)]"
+          class="mono h-7 rounded-md border border-[var(--border)] bg-[var(--code)] px-2 text-[11.5px] text-[var(--fg-2)]"
         >
           <option :value="100">tail 100</option>
           <option :value="200">tail 200</option>
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
           v-model="keyword"
           type="search"
           placeholder="过滤日志关键字…"
-          class="h-7 w-full rounded-md border border-[var(--border)] bg-[#08080A] pr-2 pl-7 text-[11.5px] text-[var(--fg)] placeholder:text-[var(--muted)]"
+          class="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--code)] pr-2 pl-7 text-[11.5px] text-[var(--fg)] placeholder:text-[var(--muted)]"
         />
       </div>
     </div>
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
         ref="logBoxRef"
         role="log"
         tabindex="0"
-        class="mono h-[330px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[#070709] p-3 text-[11.5px] leading-[1.6]"
+        class="mono h-[330px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--code)] p-3 text-[11.5px] leading-[1.6]"
         @scroll="handleScroll"
       >
         <div v-if="filteredEntries.length === 0" class="flex h-full items-center justify-center text-xs text-[var(--muted)]">
@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
           :key="entry.id"
           class="flex items-start gap-2 rounded px-1 py-0.5 hover:bg-white/[0.03]"
         >
-          <span class="shrink-0 text-[#6B6B7A]">{{ formatClock(entry.ts) }}</span>
+          <span class="shrink-0 text-[var(--faint)]">{{ formatClock(entry.ts) }}</span>
           <span
             v-if="containerNames.length > 1 || entry.container"
             class="shrink-0 rounded border px-1 py-0 text-[10px]"
@@ -339,7 +339,7 @@ onBeforeUnmount(() => {
       <button
         v-if="!autoScroll"
         type="button"
-        class="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full border border-[#7042B3]/60 bg-[#1A1326]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--accent-ink)] shadow-lg backdrop-blur-sm transition-transform hover:scale-[1.03]"
+        class="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full border border-[#7042B3]/60 bg-[var(--accent-tint)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--accent-ink)] shadow-lg backdrop-blur-sm transition-transform hover:scale-[1.03]"
         @click="autoScroll = true; scrollToBottom()"
       >
         <ArrowDown :size="12" />

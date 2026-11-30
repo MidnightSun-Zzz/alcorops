@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
     <Transition name="drawer-scrim">
       <div
         v-if="open"
-        class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px]"
+        class="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[1px]"
         @click="emit('close')"
       />
     </Transition>
@@ -290,7 +290,7 @@ onBeforeUnmount(() => {
     <Transition name="drawer-slide">
       <aside
         v-if="open"
-        class="fixed top-0 right-0 z-[55] flex h-dvh w-full max-w-[680px] flex-col border-l border-[var(--border)] bg-[var(--bg-elev)] shadow-[-24px_0_60px_rgba(0,0,0,0.55)]"
+        class="fixed top-0 right-0 z-[55] flex h-dvh w-full max-w-[680px] flex-col border-l border-[var(--border)] bg-[var(--bg-elev)] shadow-[-24px_0_60px_var(--shadow-md)]"
         role="dialog"
         aria-modal="true"
         aria-label="服务实例详情"
@@ -455,7 +455,7 @@ onBeforeUnmount(() => {
                 <span
                   v-for="d in instance.drift"
                   :key="d"
-                  class="mono rounded border border-amber-500/35 bg-black/25 px-2 py-0.5 text-[11px] text-amber-200"
+                  class="mono rounded border border-amber-500/35 bg-[var(--inset)] px-2 py-0.5 text-[11px] text-amber-200"
                 >
                   {{ d }}
                 </span>
@@ -579,7 +579,7 @@ onBeforeUnmount(() => {
                   <p v-if="c.oom_killed || (c.exit_code && c.exit_code !== 0)" class="mono text-[11px] text-red-300">
                     exit_code={{ c.exit_code }}{{ c.oom_killed ? ' · OOMKilled' : '' }}
                   </p>
-                  <p v-if="c.last_health_log" class="mono rounded bg-black/35 p-2 text-[11px] text-[var(--fg-2)] break-all">
+                  <p v-if="c.last_health_log" class="mono rounded bg-[var(--inset)] p-2 text-[11px] text-[var(--fg-2)] break-all">
                     {{ c.last_health_log }}
                   </p>
                 </div>
@@ -595,7 +595,7 @@ onBeforeUnmount(() => {
                 <div
                   v-for="item in opsCommands"
                   :key="item.label"
-                  class="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[#08080A] px-3 py-2"
+                  class="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--code)] px-3 py-2"
                 >
                   <div class="min-w-0 flex-1">
                     <span class="block text-[10.5px] text-[var(--muted)]">{{ item.label }}</span>
@@ -700,7 +700,7 @@ onBeforeUnmount(() => {
                   <summary class="cursor-pointer text-[var(--accent-ink)] select-none">
                     查看快照配置摘要 ({{ Object.keys(rev.env_masked).length }} 项)
                   </summary>
-                  <div class="mono mt-2 max-h-44 overflow-y-auto rounded-lg border border-[var(--border-soft)] bg-[#08080A] p-2.5 text-[11px] text-[var(--fg-2)]">
+                  <div class="mono mt-2 max-h-44 overflow-y-auto rounded-lg border border-[var(--border-soft)] bg-[var(--code)] p-2.5 text-[11px] text-[var(--fg-2)]">
                     <div v-for="(val, key) in rev.env_masked" :key="key" class="truncate">
                       <span class="text-[var(--muted)]">{{ key }}=</span>{{ val }}
                     </div>
@@ -721,7 +721,7 @@ onBeforeUnmount(() => {
     <Transition name="modal-fade">
       <div
         v-if="rollbackTarget"
-        class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+        class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
         @click.self="closeRollbackModal"
       >
         <div class="modal-panel w-full max-w-[500px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5">
@@ -760,13 +760,13 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="grid gap-2 sm:grid-cols-2">
-                <div class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-2.5">
+                <div class="rounded-lg border border-[var(--border-soft)] bg-[var(--field)] p-2.5">
                   <p class="text-[11px] text-[var(--muted)]">将停用并释放资源的实例</p>
                   <p class="mono mt-1 text-[var(--fg)]">
                     {{ rollbackPreflight.stop_instances.length > 0 ? rollbackPreflight.stop_instances.map((id) => `#${id}`).join(', ') : '无' }}
                   </p>
                 </div>
-                <div class="rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] p-2.5">
+                <div class="rounded-lg border border-[var(--border-soft)] bg-[var(--field)] p-2.5">
                   <p class="text-[11px] text-[var(--muted)]">将按快照重建的实例</p>
                   <p class="mono mt-1 text-[var(--fg)]">
                     {{ rollbackPreflight.recreate_instances.length > 0 ? rollbackPreflight.recreate_instances.map((id) => `#${id}`).join(', ') : '无' }}
@@ -815,7 +815,7 @@ onBeforeUnmount(() => {
     <Transition name="modal-fade">
       <div
         v-if="archiveOpen && app"
-        class="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4"
+        class="fixed inset-0 z-[75] flex items-center justify-center bg-[var(--scrim)] p-4"
         @click.self="closeArchiveModal"
       >
         <div class="modal-panel w-full max-w-[480px] space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] p-5">
@@ -842,7 +842,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="inst in app.instances"
                 :key="inst.instance_id"
-                class="mono flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[#0B0B0E] px-2.5 py-1.5 text-[11px]"
+                class="mono flex items-center justify-between gap-2 rounded-lg border border-[var(--border-soft)] bg-[var(--field)] px-2.5 py-1.5 text-[11px]"
               >
                 <span class="text-[var(--fg)]">{{ inst.ref }}</span>
                 <span class="text-[var(--muted)]">
@@ -863,7 +863,7 @@ onBeforeUnmount(() => {
                 v-model="archiveStopRunning"
                 type="checkbox"
                 :disabled="appHasLegacyRunning"
-                class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]"
+                class="mt-0.5 h-4 w-4 rounded border-[var(--border)] bg-[var(--field)]"
               />
               <span>归档前停止并移除容器以释放加速卡与端口（<span class="mono">stop_running</span>）</span>
             </label>
@@ -874,7 +874,7 @@ onBeforeUnmount(() => {
                 v-model="archiveNote"
                 type="text"
                 placeholder="例如 已迁移至新节点 / 临时下线归档"
-                class="h-8 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-2.5 text-xs text-[var(--fg)]"
+                class="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-2.5 text-xs text-[var(--fg)]"
               />
             </div>
           </div>

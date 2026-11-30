@@ -126,13 +126,13 @@ async function handleCreate() {
     <Transition name="modal-fade">
       <div
         v-if="open && app"
-        class="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+        class="fixed inset-0 z-[70] flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
         @click.self="!submitting && emit('close')"
       >
         <div
-          class="modal-panel w-full max-w-[540px] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_24px_64px_rgba(0,0,0,0.7)]"
+          class="modal-panel w-full max-w-[540px] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-elev)] shadow-[0_24px_64px_var(--shadow-lg)]"
         >
           <div class="flex items-start justify-between gap-4 border-b border-[var(--border-soft)] px-5 py-4">
             <div>
@@ -166,7 +166,7 @@ async function handleCreate() {
                   v-model="instanceId"
                   type="text"
                   required
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px]"
                 />
               </div>
 
@@ -175,7 +175,7 @@ async function handleCreate() {
                 <select
                   id="add-clone-from"
                   v-model="cloneFrom"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px]"
                 >
                   <option v-for="inst in app.instances" :key="inst.instance_id" :value="inst.instance_id">
                     #{{ inst.instance_id }} (:{{ inst.port || '-' }})
@@ -190,7 +190,7 @@ async function handleCreate() {
                   v-model="port"
                   type="text"
                   inputmode="numeric"
-                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[#0B0B0E] px-3 text-[13px]"
+                  class="mono h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--field)] px-3 text-[13px]"
                 />
               </div>
             </div>
@@ -208,7 +208,7 @@ async function handleCreate() {
                   :class="
                     selectedCards.includes(card.index)
                       ? 'border-[#7042B3] bg-[#7042B3]/20 text-[var(--accent-ink)]'
-                      : 'border-[var(--border)] bg-[#0B0B0E] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
+                      : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
                   "
                   @click="toggleCard(card.index)"
                 >
@@ -229,7 +229,7 @@ async function handleCreate() {
             </div>
 
             <label class="flex items-center gap-2 text-xs text-[var(--fg-2)] cursor-pointer select-none">
-              <input v-model="startNow" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[#0B0B0E]" />
+              <input v-model="startNow" type="checkbox" class="h-4 w-4 rounded border-[var(--border)] bg-[var(--field)]" />
               <span>创建后立即启动容器（大模型加载可能耗时较长，建议先创建再异步启动）</span>
             </label>
 
