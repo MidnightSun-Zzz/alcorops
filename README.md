@@ -7,7 +7,7 @@
 一个 Web 控制台，统一纳管多台 NVIDIA GPU / 海光 DCU / CPU 服务器上的模型服务
 
 <p>
-  <img alt="Release" src="https://img.shields.io/badge/release-V0.1.2.261130B-20182F?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-V0.1.3.261203B-20182F?style=flat-square">
   <img alt="Node agent" src="https://img.shields.io/badge/节点代理-v0.1.1-7042B3?style=flat-square">
   <img alt="Skill" src="https://img.shields.io/badge/deploy_skill-v0.1.0-7042B3?style=flat-square">
   <br>
@@ -122,12 +122,12 @@ Docker 镜像同时内置 AMD64 和 ARM64 两种节点代理，混合架构集�
 
 | 变量 | 对象 | 格式 | 当前值 |
 | --- | --- | --- | --- |
-| `APP_VERSION` | 控制台 | `V主.次.子.YYMMDD阶段`，默认取 `git describe` | `V0.1.2.261130B` |
+| `APP_VERSION` | 控制台 | `V主.次.子.YYMMDD阶段`，默认取 `git describe` | `V0.1.3.261203B` |
 | `AGENT_VERSION` | 节点代理 | semver | `v0.1.1` |
 | `SKILL_VERSION` | 部署 skill | semver | `v0.1.0` |
 
 ```bash
-make docker-save-amd64 APP_VERSION=V0.1.2.261130B DOCKER_TAG=alcorops:V0.1.2.261130B
+make docker-save-amd64 APP_VERSION=V0.1.3.261203B DOCKER_TAG=alcorops:V0.1.3.261203B
 ```
 
 > [!IMPORTANT]
@@ -196,5 +196,5 @@ journalctl -u alcorops-agent -f          # 实时日志
 AI 助手会按规范生成服务文件，并优先通过控制台 API 部署；控制台不可用时，在节点上直接使用 `docker compose`。
 
 <div align="center">
-<sub>AlcorOps · V0.1.2.261130B</sub>
+<sub>AlcorOps · V0.1.3.261203B</sub>
 </div>
