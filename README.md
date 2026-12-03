@@ -8,7 +8,7 @@
 
 <p>
   <img alt="Release" src="https://img.shields.io/badge/release-V0.1.2.261130B-20182F?style=flat-square">
-  <img alt="Node agent" src="https://img.shields.io/badge/节点代理-v0.1.0-7042B3?style=flat-square">
+  <img alt="Node agent" src="https://img.shields.io/badge/节点代理-v0.1.1-7042B3?style=flat-square">
   <img alt="Skill" src="https://img.shields.io/badge/deploy_skill-v0.1.0-7042B3?style=flat-square">
   <br>
   <img alt="Go" src="https://img.shields.io/badge/Go-1.26.2+-4A4159?style=flat-square&logo=go&logoColor=white">
@@ -123,7 +123,7 @@ Docker 镜像同时内置 AMD64 和 ARM64 两种节点代理，混合架构集�
 | 变量 | 对象 | 格式 | 当前值 |
 | --- | --- | --- | --- |
 | `APP_VERSION` | 控制台 | `V主.次.子.YYMMDD阶段`，默认取 `git describe` | `V0.1.2.261130B` |
-| `AGENT_VERSION` | 节点代理 | semver | `v0.1.0` |
+| `AGENT_VERSION` | 节点代理 | semver | `v0.1.1` |
 | `SKILL_VERSION` | 部署 skill | semver | `v0.1.0` |
 
 ```bash

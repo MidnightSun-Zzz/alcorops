@@ -12,6 +12,23 @@ export function formatClock(d: Date | string | undefined | null): string {
   return `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
 }
 
+export function formatLogTime(d: Date | string | undefined | null): string {
+  if (!d) return '--:--:--'
+  const dt = typeof d === 'string' ? new Date(d) : d
+  if (Number.isNaN(dt.getTime())) return '--:--:--'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const clock = `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
+  const now = new Date()
+  if (
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate()
+  ) {
+    return clock
+  }
+  return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${clock}`
+}
+
 export function formatDateTime(d: string | undefined | null): string {
   if (!d) return '-'
   const dt = new Date(d)

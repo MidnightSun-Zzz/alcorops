@@ -425,6 +425,7 @@ export interface StreamSubscription {
 interface EventStreamHandlers {
   onOpen?: () => void
   onEvent: (event: string, data: string) => void
+  onEnd?: () => void
   onError?: () => void
 }
 
@@ -486,6 +487,10 @@ function openEventStream(path: string, handlers: EventStreamHandlers, retryMs?: 
         }
       }
       if (closed) return
+      if (retryMs === undefined && handlers.onEnd) {
+        handlers.onEnd()
+        return
+      }
       handlers.onError?.()
       scheduleRetry()
     } catch {
@@ -575,27 +580,56 @@ export function subscribeInstanceLogs(
   handlers: {
     onLog: (evt: LogEvent) => void
     onOpen?: () => void
+    onEnd?: () => void
     onError?: () => void
   },
 ): StreamSubscription {
+  const follow = opts.follow !== false
   const qs = new URLSearchParams({
     tail: String(opts.tail ?? 200),
-    follow: opts.follow === false ? 'false' : 'true',
+    follow: follow ? 'true' : 'false',
   })
   const url = `/api/v1/nodes/${encodeURIComponent(nodeId)}/apps/${encodeURIComponent(appId)}/instances/${encodeURIComponent(instId)}/logs?${qs.toString()}`
-  return openEventStream(
+  let closed = false
+  let sub: StreamSubscription | null = null
+  sub = openEventStream(
     url,
     {
-      onOpen: handlers.onOpen,
+      onOpen: () => {
+        if (!closed) handlers.onOpen?.()
+      },
       onEvent: (event, data) => {
+        if (closed) return
+        if (event === 'end') {
+          closed = true
+          handlers.onEnd?.()
+          sub?.close()
+          return
+        }
         if (event !== 'log') return
         const evt = parseEvent<LogEvent>(data)
         if (evt) handlers.onLog(evt)
       },
-      onError: handlers.onError,
+      onEnd: follow
+        ? undefined
+        : () => {
+            if (closed) return
+            closed = true
+            handlers.onEnd?.()
+          },
+      onError: () => {
+        if (!closed) handlers.onError?.()
+      },
     },
-    3000,
+    follow ? 3000 : undefined,
   )
+
+  return {
+    close() {
+      closed = true
+      sub?.close()
+    },
+  }
 }
 
 // --- Phase 4: EvalScope Benchmark ---

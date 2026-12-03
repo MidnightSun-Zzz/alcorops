@@ -106,12 +106,13 @@ func (c *Client) ListImages(ctx context.Context) ([]protocol.DockerImageInfo, er
 }
 
 // StreamLogs streams container logs line by line, handling both TTY and multiplexed non-TTY containers.
+// It enables Docker timestamps and passes each line's original RFC3339Nano timestamp (or empty string if absent).
 func (c *Client) StreamLogs(
 	ctx context.Context,
 	containerName string,
 	tail string,
 	follow bool,
-	onLine func(stream string, line string),
+	onLine func(stream, ts, line string),
 ) error {
 	info, err := c.cli.ContainerInspect(ctx, containerName)
 	if err != nil {
@@ -125,7 +126,7 @@ func (c *Client) StreamLogs(
 		ShowStderr: true,
 		Follow:     follow,
 		Tail:       tail,
-		Timestamps: false,
+		Timestamps: true,
 	})
 	if err != nil {
 		return err
@@ -166,14 +167,26 @@ func (c *Client) StreamLogs(
 	return copyErr
 }
 
-func scanLines(r io.Reader, stream string, onLine func(stream, line string)) error {
+func scanLines(r io.Reader, stream string, onLine func(stream, ts, line string)) error {
 	sc := bufio.NewScanner(r)
 	buf := make([]byte, 0, 64*1024)
 	sc.Buffer(buf, 1024*1024)
 	for sc.Scan() {
-		onLine(stream, sc.Text())
+		ts, line := splitDockerLogTimestamp(sc.Text())
+		onLine(stream, ts, line)
 	}
 	return sc.Err()
+}
+
+func splitDockerLogTimestamp(raw string) (string, string) {
+	prefix, rest, hasSpace := strings.Cut(raw, " ")
+	if _, err := time.Parse(time.RFC3339Nano, prefix); err == nil {
+		if hasSpace {
+			return prefix, rest
+		}
+		return prefix, ""
+	}
+	return "", raw
 }
 
 func ContainerSummary(name, role, composeService string, info *types.ContainerJSON) protocol.ContainerState {
