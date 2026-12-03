@@ -1811,12 +1811,15 @@ func (m *Manager) StreamInstanceLogs(ctx context.Context, appID, instID, tail st
 	}
 	names := inst.ContainerNames()
 	var writeMu sync.Mutex
-	writeEvent := func(container, stream, line string) {
+	writeEvent := func(container, stream, ts, line string) {
+		if ts == "" {
+			ts = time.Now().UTC().Format(time.RFC3339Nano)
+		}
 		payload, _ := json.Marshal(map[string]string{
 			"container": container,
 			"stream":    stream,
 			"line":      line,
-			"ts":        time.Now().UTC().Format(time.RFC3339Nano),
+			"ts":        ts,
 		})
 		writeMu.Lock()
 		defer writeMu.Unlock()
@@ -1837,8 +1840,8 @@ func (m *Manager) StreamInstanceLogs(ctx context.Context, appID, instID, tail st
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			if err := m.Docker.StreamLogs(ctx, name, tail, follow, func(stream, line string) {
-				writeEvent(name, stream, line)
+			if err := m.Docker.StreamLogs(ctx, name, tail, follow, func(stream, ts, line string) {
+				writeEvent(name, stream, ts, line)
 			}); err != nil && ctx.Err() == nil {
 				errMu.Lock()
 				if firstErr == nil {
@@ -1849,6 +1852,14 @@ func (m *Manager) StreamInstanceLogs(ctx context.Context, appID, instID, tail st
 		}(cname)
 	}
 	wg.Wait()
+	if ctx.Err() == nil && firstErr == nil {
+		writeMu.Lock()
+		_, _ = fmt.Fprintf(w, "event: end\ndata: %s\n\n", `{"reason":"eof"}`)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		writeMu.Unlock()
+	}
 	return firstErr
 }
 

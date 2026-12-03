@@ -22,7 +22,7 @@ COPY --from=web-builder /web/dist ./web/dist
 ARG TARGETOS
 ARG TARGETARCH
 ARG APP_VERSION=0.1.0
-ARG AGENT_VERSION=v0.1.0
+ARG AGENT_VERSION=v0.1.1
 ARG BUILD_TIME=unknown
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embedweb -trimpath \
     -ldflags "-s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=${APP_VERSION} -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=${BUILD_TIME}" \

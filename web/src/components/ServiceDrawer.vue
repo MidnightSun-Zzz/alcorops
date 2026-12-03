@@ -525,6 +525,7 @@ onBeforeUnmount(() => {
                 :app-id="appId"
                 :instance-id="instanceId"
                 :container-names="containerNames"
+                :instance-status="instance.status"
               />
             </section>
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowDown, Copy, Eraser, Pause, Play, Search } from 'lucide-vue-next'
+import { ArrowDown, Copy, Eraser, Pause, Play, RotateCw, Search } from 'lucide-vue-next'
 import * as api from '@/api/client'
 import type { LogEvent } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
-import { copyText, formatClock } from '@/utils/format'
+import { copyText, formatDateTime, formatLogTime } from '@/utils/format'
 
 interface LogEntry extends LogEvent {
   id: number
@@ -17,6 +17,7 @@ const props = defineProps<{
   appId: string
   instanceId: string
   containerNames: string[]
+  instanceStatus?: string
 }>()
 
 const auth = useAuthStore()
@@ -27,7 +28,12 @@ const paused = ref(false)
 const autoScroll = ref(true)
 const keyword = ref('')
 const selectedContainer = ref('all')
-const streamStatus = ref<'connecting' | 'live' | 'error'>('connecting')
+const streamStatus = ref<'connecting' | 'live' | 'ended' | 'error'>('connecting')
+
+const shouldFollow = computed(() => {
+  if (!props.instanceStatus) return true
+  return ['running', 'starting', 'restarting', 'stopping'].includes(props.instanceStatus)
+})
 
 const entries = ref<LogEntry[]>([])
 const buffered = ref<LogEntry[]>([])
@@ -35,6 +41,7 @@ const logBoxRef = ref<HTMLElement | null>(null)
 
 let seq = 1
 let sub: api.StreamSubscription | null = null
+let resetOnNextOpen = false
 
 const MAX_LINES = 1000
 
@@ -144,21 +151,38 @@ function connect() {
   if (!auth.token) return
   entries.value = []
   buffered.value = []
+  paused.value = false
+  resetOnNextOpen = false
+  const follow = shouldFollow.value
   streamStatus.value = 'connecting'
   sub = api.subscribeInstanceLogs(
     props.nodeId,
     props.appId,
     props.instanceId,
-    { tail: tail.value, follow: true },
+    { tail: tail.value, follow },
     {
       onOpen: () => {
-        streamStatus.value = 'live'
+        if (resetOnNextOpen) {
+          entries.value = []
+          buffered.value = []
+          resetOnNextOpen = false
+        }
+        if (follow) {
+          streamStatus.value = 'live'
+        }
       },
       onLog: (evt) => {
-        streamStatus.value = 'live'
+        if (follow) {
+          streamStatus.value = 'live'
+        }
         appendEntry(evt)
       },
+      onEnd: () => {
+        resetOnNextOpen = false
+        streamStatus.value = 'ended'
+      },
       onError: () => {
+        resetOnNextOpen = true
         streamStatus.value = 'error'
       },
     },
@@ -183,6 +207,16 @@ watch(
   { immediate: true },
 )
 
+watch(shouldFollow, (next, prev) => {
+  if (next === prev) return
+  if (next) {
+    autoScroll.value = true
+    connect()
+  } else if (streamStatus.value !== 'ended') {
+    connect()
+  }
+})
+
 onBeforeUnmount(() => {
   disconnect()
 })
@@ -199,6 +233,7 @@ onBeforeUnmount(() => {
             :class="{
               'bg-emerald-400 dot-live-ring': streamStatus === 'live' && !paused,
               'bg-amber-400': paused || streamStatus === 'connecting',
+              'bg-[var(--muted)]': streamStatus === 'ended',
               'bg-red-400': streamStatus === 'error',
             }"
           />
@@ -210,7 +245,11 @@ onBeforeUnmount(() => {
                   ? '实时流'
                   : streamStatus === 'connecting'
                     ? '连接中…'
-                    : '流已断开'
+                    : streamStatus === 'ended'
+                      ? shouldFollow
+                        ? '日志流已结束'
+                        : '历史日志（已停止）'
+                      : '流已断开'
             }}
           </span>
         </span>
@@ -228,6 +267,7 @@ onBeforeUnmount(() => {
 
       <div class="flex items-center gap-1.5">
         <button
+          v-if="shouldFollow && streamStatus !== 'ended'"
           type="button"
           class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-[11.5px] text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
           @click="togglePause"
@@ -235,6 +275,15 @@ onBeforeUnmount(() => {
           <Play v-if="paused" :size="12" />
           <Pause v-else :size="12" />
           <span>{{ paused ? '继续' : '暂停' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-[11.5px] text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
+          @click="connect"
+        >
+          <RotateCw :size="12" />
+          <span>刷新</span>
         </button>
 
         <button
@@ -309,7 +358,13 @@ onBeforeUnmount(() => {
         @scroll="handleScroll"
       >
         <div v-if="filteredEntries.length === 0" class="flex h-full items-center justify-center text-xs text-[var(--muted)]">
-          {{ streamStatus === 'connecting' ? '正在连接容器日志流…' : '暂无日志输出（等待新日志或调整过滤条件）' }}
+          {{
+            streamStatus === 'connecting'
+              ? '正在连接容器日志流…'
+              : streamStatus === 'ended'
+                ? '暂无历史日志（容器无输出或过滤条件无匹配）'
+                : '暂无日志输出（等待新日志或调整过滤条件）'
+          }}
         </div>
 
         <div
@@ -317,7 +372,7 @@ onBeforeUnmount(() => {
           :key="entry.id"
           class="flex items-start gap-2 rounded px-1 py-0.5 hover:bg-white/[0.03]"
         >
-          <span class="shrink-0 text-[var(--faint)]">{{ formatClock(entry.ts) }}</span>
+          <span class="shrink-0 text-[var(--faint)]" :title="formatDateTime(entry.ts)">{{ formatLogTime(entry.ts) }}</span>
           <span
             v-if="containerNames.length > 1 || entry.container"
             class="shrink-0 rounded border px-1 py-0 text-[10px]"

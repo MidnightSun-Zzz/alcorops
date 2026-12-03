@@ -1372,3 +1372,57 @@ func TestArchiveAbortsOnSingleContainerInspect500(t *testing.T) {
 		t.Fatalf("expected app directory to remain intact when archive aborts: %v", err)
 	}
 }
+
+func TestStreamInstanceLogsUsesDockerTimestampAndEmitsEnd(t *testing.T) {
+	root := t.TempDir()
+	appsRoot := filepath.Join(root, "apps")
+	appDir := filepath.Join(appsRoot, "sglang-demo")
+	if err := os.MkdirAll(filepath.Join(appDir, "instances"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(appDir, "service.yaml"), []byte("id: sglang-demo\nname: SGLang Demo\ncategory: llm\nruntime: sglang\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(appDir, "compose.yaml"), []byte("services:\n  app:\n    image: local/sglang:1\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(appDir, "instances", "2.env"), []byte("COMPOSE_PROJECT_NAME=sglang-demo-2\nSVC_INSTANCE_ID=2\nSVC_PORT=30011\n"), 0o600)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.41/containers/sglang-demo-2/json":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id":     "c-sg2",
+				"Name":   "/sglang-demo-2",
+				"Config": map[string]any{"Tty": true},
+				"State":  map[string]any{"Status": "exited"},
+			})
+		case "/v1.41/containers/sglang-demo-2/logs":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("2026-11-30T08:33:05.500000000Z KeyError: '/mp-u_uo67ze'\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	sdkCli, err := dockerclient.NewClientWithOpts(dockerclient.WithHost(srv.URL), dockerclient.WithVersion("1.41"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sdkCli.Close() }()
+
+	mgr := NewManager(appsRoot, filepath.Join(root, "models"), agentdocker.NewClientFromDocker(sdkCli), accel.NewNoopProber())
+	rec := httptest.NewRecorder()
+	if err := mgr.StreamInstanceLogs(context.Background(), "sglang-demo", "2", "200", false, rec, rec); err != nil {
+		t.Fatalf("StreamInstanceLogs failed: %v", err)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `"ts":"2026-11-30T08:33:05.500000000Z"`) {
+		t.Fatalf("expected original Docker timestamp in SSE log event, got:\n%s", body)
+	}
+	if !strings.Contains(body, `"line":"KeyError: '/mp-u_uo67ze'"`) {
+		t.Fatalf("expected timestamp prefix stripped from line, got:\n%s", body)
+	}
+	if !strings.Contains(body, "event: end\ndata: {\"reason\":\"eof\"}\n\n") {
+		t.Fatalf("expected terminal end SSE event on clean EOF, got:\n%s", body)
+	}
+}

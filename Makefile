@@ -3,7 +3,7 @@ APP_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 
 BUILD_TIME  := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS     := -s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=$(APP_VERSION) -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=$(BUILD_TIME)
 # Node agent upgrades compare semver versions; bump AGENT_VERSION whenever agent code changes.
-AGENT_VERSION ?= v0.1.0
+AGENT_VERSION ?= v0.1.1
 AGENT_LDFLAGS := -s -w -X github.com/alcorops/alcorops/internal/shared/version.Version=$(AGENT_VERSION) -X github.com/alcorops/alcorops/internal/shared/version.BuildTime=$(BUILD_TIME)
 
 DIST_DIR    := dist
