@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
   Box,
@@ -14,12 +14,14 @@ import {
   Square,
   Terminal,
   Trash2,
+  WifiOff,
   Wrench,
 } from 'lucide-vue-next'
 import type { AppSummary, InstanceActionType, InstanceSummary } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { formatDeviceLabel, healthMeta, instanceStatusMeta } from '@/utils/format'
+import { OFFLINE_ACTION_HINT } from '@/utils/nodeStatus'
 
 export interface InstanceTarget {
   nodeId: string
@@ -38,10 +40,21 @@ const emit = defineEmits<{
 const auth = useAuthStore()
 const cluster = useClusterStore()
 
-const statusFilter = ref<'all' | 'running' | 'stopped' | 'error' | 'drift'>('all')
+const statusFilter = ref<'all' | 'running' | 'stopped' | 'error' | 'drift' | 'unknown'>('all')
 const categoryFilter = ref<string>('all')
 const searchQuery = ref('')
 const collapsedGroups = ref<Record<string, boolean>>({})
+
+function isNodeOnline(nodeId: string | undefined): boolean {
+  if (!nodeId) return false
+  return cluster.isNodeOnline(nodeId)
+}
+
+const isScopeSingleOffline = computed(() => {
+  if (cluster.selectedScope === 'all') return false
+  const node = cluster.getNode(cluster.selectedScope)
+  return Boolean(node && !node.online)
+})
 
 const networkModeHints: Record<string, string> = {
   host: '主机网络：容器直接使用宿主机网络，无端口映射',
@@ -80,10 +93,14 @@ const allScopedInstances = computed(() => {
 })
 
 const statusCounts = computed(() => {
-  const counts = { all: 0, running: 0, stopped: 0, error: 0, drift: 0 }
+  const counts = { all: 0, running: 0, stopped: 0, error: 0, drift: 0, unknown: 0 }
   for (const { app, inst } of allScopedInstances.value) {
     if (categoryFilter.value !== 'all' && app.category !== categoryFilter.value) continue
     counts.all += 1
+    if (!isNodeOnline(app.node_id)) {
+      counts.unknown += 1
+      continue
+    }
     const tone = instanceStatusMeta(inst.status).tone
     if (tone === 'running' || tone === 'pending') counts.running += 1
     else if (tone === 'error') counts.error += 1
@@ -93,13 +110,42 @@ const statusCounts = computed(() => {
   return counts
 })
 
+watch(
+  () => statusCounts.value.unknown,
+  (count) => {
+    if (count === 0 && statusFilter.value === 'unknown') {
+      statusFilter.value = 'all'
+    }
+  },
+)
+
+const statusFilterItems = computed(() => {
+  const items: { key: 'all' | 'running' | 'stopped' | 'error' | 'drift' | 'unknown'; label: string; count: number; alert?: boolean }[] = [
+    { key: 'all', label: '全部', count: statusCounts.value.all },
+    { key: 'running', label: '运行中', count: statusCounts.value.running },
+    { key: 'stopped', label: '已停止', count: statusCounts.value.stopped },
+    { key: 'error', label: '异常', count: statusCounts.value.error },
+    { key: 'drift', label: '待重建', count: statusCounts.value.drift },
+  ]
+  if (statusCounts.value.unknown > 0 || statusFilter.value === 'unknown') {
+    items.push({ key: 'unknown', label: '失联', count: statusCounts.value.unknown, alert: true })
+  }
+  return items
+})
+
 function matchesInstance(app: AppSummary, inst: InstanceSummary): boolean {
   if (categoryFilter.value !== 'all' && app.category !== categoryFilter.value) return false
-  const tone = instanceStatusMeta(inst.status).tone
-  if (statusFilter.value === 'running' && tone !== 'running' && tone !== 'pending') return false
-  if (statusFilter.value === 'stopped' && tone !== 'stopped') return false
-  if (statusFilter.value === 'error' && tone !== 'error') return false
-  if (statusFilter.value === 'drift' && !hasNonLegacyDrift(inst)) return false
+  const online = isNodeOnline(app.node_id)
+  if (statusFilter.value === 'unknown') {
+    if (online) return false
+  } else if (statusFilter.value !== 'all') {
+    if (!online) return false
+    const tone = instanceStatusMeta(inst.status).tone
+    if (statusFilter.value === 'running' && tone !== 'running' && tone !== 'pending') return false
+    if (statusFilter.value === 'stopped' && tone !== 'stopped') return false
+    if (statusFilter.value === 'error' && tone !== 'error') return false
+    if (statusFilter.value === 'drift' && !hasNonLegacyDrift(inst)) return false
+  }
 
   const q = searchQuery.value.trim().toLowerCase()
   if (!q) return true
@@ -178,7 +224,17 @@ function isStoppedStatus(status: string): boolean {
   return status === 'exited' || status === 'not-created' || status === 'stopped'
 }
 
+function lastKnownSummary(inst: InstanceSummary): string {
+  const label = instanceStatusMeta(inst.status).label
+  const parts = [`离线前：${label}`]
+  if (!isStoppedStatus(inst.status) && healthMeta(inst.health).tone !== 'none') {
+    parts.push(healthMeta(inst.health).label)
+  }
+  return parts.join(' · ')
+}
+
 function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary, action: InstanceActionType, force = false) {
+  if (!isNodeOnline(nodeId)) return
   if (action === 'start' || action === 'stop' || action === 'recreate') {
     emit('confirmAction', { target: { nodeId, app, instance }, action, force })
     return
@@ -196,25 +252,30 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
           模型服务
         </h2>
         <span class="mono text-xs text-[var(--muted)]">共 {{ filteredInstanceTotal }} 个实例</span>
+        <span
+          v-if="isScopeSingleOffline"
+          class="mono inline-flex items-center gap-1 rounded-full border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300"
+        >
+          <WifiOff :size="10.5" aria-hidden="true" />
+          <span>离线快照 · 操作已禁用</span>
+        </span>
       </div>
 
       <!-- Status chips -->
       <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="按状态筛选">
         <button
-          v-for="item in [
-            { key: 'all', label: '全部', count: statusCounts.all },
-            { key: 'running', label: '运行中', count: statusCounts.running },
-            { key: 'stopped', label: '已停止', count: statusCounts.stopped },
-            { key: 'error', label: '异常', count: statusCounts.error },
-            { key: 'drift', label: '待重建', count: statusCounts.drift },
-          ] as const"
+          v-for="item in statusFilterItems"
           :key="item.key"
           type="button"
           class="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors"
           :class="
-            statusFilter === item.key
-              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
-              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
+            item.alert
+              ? statusFilter === item.key
+                ? 'border-red-500/65 bg-red-500/16 text-red-300'
+                : 'border-red-500/35 bg-red-500/[0.06] text-red-300 hover:border-red-500/55 hover:bg-red-500/12'
+              : statusFilter === item.key
+                ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
+                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
           "
           @click="statusFilter = item.key"
         >
@@ -256,7 +317,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
       <!-- Table Header -->
       <div
         v-if="filteredGroups.length > 0"
-        class="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_175px_150px_280px] lg:items-center lg:gap-5 lg:border-b lg:border-[var(--border-soft)] lg:bg-[var(--surface-2)]/60 lg:px-5 lg:py-2.5"
+        class="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_190px_150px_280px] lg:items-center lg:gap-5 lg:border-b lg:border-[var(--border-soft)] lg:bg-[var(--surface-2)]/60 lg:px-5 lg:py-2.5"
       >
         <span class="mono text-[10.5px] font-semibold tracking-[0.1em] text-[var(--muted)] uppercase">服务 / 实例</span>
         <span class="mono text-[10.5px] font-semibold tracking-[0.1em] text-[var(--muted)] uppercase">运行态 &amp; 健康度</span>
@@ -289,16 +350,23 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
               </span>
               <span
                 v-if="cluster.selectedScope === 'all'"
-                class="mono rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]"
+                class="mono rounded border px-1.5 py-0.5 text-[10.5px]"
+                :class="
+                  isNodeOnline(group.nodeId)
+                    ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]'
+                    : 'border-red-500/35 bg-red-500/10 text-red-300'
+                "
               >
-                {{ group.nodeId }}
+                {{ isNodeOnline(group.nodeId) ? group.nodeId : `${group.nodeId} · 离线` }}
               </span>
             </button>
 
             <button
               v-if="auth.canOperate"
               type="button"
-              class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[#7042B3]/60 hover:text-[var(--accent-ink)]"
+              class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[#7042B3]/60 hover:text-[var(--accent-ink)] disabled:cursor-not-allowed disabled:opacity-40"
+              :disabled="!isNodeOnline(group.nodeId)"
+              :title="isNodeOnline(group.nodeId) ? '新增实例' : OFFLINE_ACTION_HINT"
               @click="emit('openAddInstance', { nodeId: group.nodeId, app: group.app })"
             >
               <Plus :size="13" />
@@ -312,11 +380,16 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
               <article
                 v-for="inst in group.instances"
                 :key="`${group.nodeId}/${inst.ref}`"
-                class="grid grid-cols-1 items-center gap-4 px-5 py-4 transition-colors hover:bg-[var(--surface-2)]/70 lg:grid-cols-[minmax(0,1fr)_175px_150px_280px] lg:gap-5"
-                :class="{ 'lg:pl-10': isGrouped(group) }"
+                class="grid grid-cols-1 items-center gap-4 px-5 py-4 transition-colors lg:grid-cols-[minmax(0,1fr)_190px_150px_280px] lg:gap-5"
+                :class="[
+                  { 'lg:pl-10': isGrouped(group) },
+                  isNodeOnline(group.nodeId)
+                    ? 'hover:bg-[var(--surface-2)]/70'
+                    : 'bg-[var(--surface-2)]/30 hover:bg-[var(--surface-2)]/55',
+                ]"
               >
                 <!-- Identity -->
-                <div class="min-w-0 space-y-1.5">
+                <div class="min-w-0 space-y-1.5" :class="{ 'opacity-80': !isNodeOnline(group.nodeId) }">
                   <div class="flex flex-wrap items-center gap-2">
                     <Box
                       v-if="!isGrouped(group)"
@@ -326,12 +399,16 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     />
                     <span
                       class="h-2 w-2 shrink-0 rounded-full"
-                      :class="{
-                        'bg-emerald-400': instanceStatusMeta(inst.status).tone === 'running',
-                        'bg-amber-400 dot-pulse': instanceStatusMeta(inst.status).tone === 'pending',
-                        'bg-red-400': instanceStatusMeta(inst.status).tone === 'error',
-                        'bg-red-400/75': instanceStatusMeta(inst.status).tone === 'stopped',
-                      }"
+                      :class="
+                        !isNodeOnline(group.nodeId)
+                          ? 'border border-dashed border-[var(--muted)] bg-transparent'
+                          : {
+                              'bg-emerald-400': instanceStatusMeta(inst.status).tone === 'running',
+                              'bg-amber-400 dot-pulse': instanceStatusMeta(inst.status).tone === 'pending',
+                              'bg-red-400': instanceStatusMeta(inst.status).tone === 'error',
+                              'bg-red-400/75': instanceStatusMeta(inst.status).tone === 'stopped',
+                            }
+                      "
                     />
                     <button
                       type="button"
@@ -349,9 +426,14 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     </span>
                     <span
                       v-if="cluster.selectedScope === 'all'"
-                      class="mono rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]"
+                      class="mono rounded border px-1.5 py-0.5 text-[10.5px]"
+                      :class="
+                        isNodeOnline(group.nodeId)
+                          ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]'
+                          : 'border-red-500/35 bg-red-500/10 text-red-300'
+                      "
                     >
-                      {{ group.nodeId }}
+                      {{ isNodeOnline(group.nodeId) ? group.nodeId : `${group.nodeId} · 离线` }}
                     </span>
                     <span
                       v-if="isLegacyInstance(inst)"
@@ -385,41 +467,58 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
 
                 <!-- Status & Health -->
                 <div class="flex flex-wrap items-center gap-2 lg:grid lg:justify-items-start lg:gap-1">
-                  <div class="flex items-center gap-1.5">
+                  <template v-if="!isNodeOnline(group.nodeId)">
                     <span
-                      class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-semibold"
-                      :class="{
-                        'border-emerald-500/30 bg-emerald-500/12 text-emerald-400': instanceStatusMeta(inst.status).tone === 'running',
-                        'border-amber-500/35 bg-amber-500/12 text-amber-300': instanceStatusMeta(inst.status).tone === 'pending',
-                        'border-red-500/35 bg-red-500/12 text-red-400': instanceStatusMeta(inst.status).tone === 'error' || instanceStatusMeta(inst.status).tone === 'stopped',
-                      }"
+                      class="inline-flex items-center gap-1 rounded-full border border-dashed border-red-500/40 bg-red-500/[0.06] px-2.5 py-0.5 text-[12px] font-medium text-red-300"
+                      title="所属算力节点当前离线，无法确认容器实时状态"
                     >
-                      {{ instanceStatusMeta(inst.status).label }}
+                      <WifiOff :size="11" aria-hidden="true" />
+                      <span>状态未知</span>
                     </span>
-
                     <span
-                      v-if="!isStoppedStatus(inst.status) && healthMeta(inst.health).tone !== 'none'"
-                      class="mono rounded-full border px-2 py-0.5 text-[10.5px]"
-                      :class="{
-                        'border-emerald-500/25 bg-emerald-500/10 text-emerald-300': healthMeta(inst.health).tone === 'healthy',
-                        'border-amber-500/30 bg-amber-500/10 text-amber-300': healthMeta(inst.health).tone === 'starting',
-                        'border-red-500/35 bg-red-500/10 text-red-300': healthMeta(inst.health).tone === 'unhealthy',
-                      }"
+                      class="mono text-[11px] text-[var(--muted)]"
+                      :title="inst.uptime && inst.uptime !== '-' ? `离线前运行 ${inst.uptime}` : undefined"
                     >
-                      {{ healthMeta(inst.health).label }}
+                      {{ lastKnownSummary(inst) }}
                     </span>
-                  </div>
-
-                  <span class="mono text-[11.5px] text-[var(--muted)]">
-                    <template v-if="cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)">
-                      <span class="text-amber-300 dot-pulse">
-                        任务执行中 ({{ cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)?.action }})…
+                  </template>
+                  <template v-else>
+                    <div class="flex items-center gap-1.5">
+                      <span
+                        class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-semibold"
+                        :class="{
+                          'border-emerald-500/30 bg-emerald-500/12 text-emerald-400': instanceStatusMeta(inst.status).tone === 'running',
+                          'border-amber-500/35 bg-amber-500/12 text-amber-300': instanceStatusMeta(inst.status).tone === 'pending',
+                          'border-red-500/35 bg-red-500/12 text-red-400': instanceStatusMeta(inst.status).tone === 'error' || instanceStatusMeta(inst.status).tone === 'stopped',
+                        }"
+                      >
+                        {{ instanceStatusMeta(inst.status).label }}
                       </span>
-                    </template>
-                    <template v-else>
-                      {{ inst.uptime && inst.uptime !== '-' ? `运行 ${inst.uptime}` : '未运行' }}
-                    </template>
-                  </span>
+
+                      <span
+                        v-if="!isStoppedStatus(inst.status) && healthMeta(inst.health).tone !== 'none'"
+                        class="mono rounded-full border px-2 py-0.5 text-[10.5px]"
+                        :class="{
+                          'border-emerald-500/25 bg-emerald-500/10 text-emerald-300': healthMeta(inst.health).tone === 'healthy',
+                          'border-amber-500/30 bg-amber-500/10 text-amber-300': healthMeta(inst.health).tone === 'starting',
+                          'border-red-500/35 bg-red-500/10 text-red-300': healthMeta(inst.health).tone === 'unhealthy',
+                        }"
+                      >
+                        {{ healthMeta(inst.health).label }}
+                      </span>
+                    </div>
+
+                    <span class="mono text-[11.5px] text-[var(--muted)]">
+                      <template v-if="cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)">
+                        <span class="text-amber-300 dot-pulse">
+                          任务执行中 ({{ cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)?.action }})…
+                        </span>
+                      </template>
+                      <template v-else>
+                        {{ inst.uptime && inst.uptime !== '-' ? `运行 ${inst.uptime}` : '未运行' }}
+                      </template>
+                    </span>
+                  </template>
                 </div>
 
                 <!-- Port & Devices -->
@@ -442,9 +541,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       v-if="hasNonLegacyDrift(inst) && inst.managed"
                       type="button"
-                      class="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-45"
-                      :disabled="Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
-                      title="应用新配置并重建容器"
+                      class="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                      :disabled="!isNodeOnline(group.nodeId) || Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
+                      :title="isNodeOnline(group.nodeId) ? '应用新配置并重建容器' : OFFLINE_ACTION_HINT"
                       @click="handleAction(group.nodeId, group.app, inst, 'recreate')"
                     >
                       <Wrench :size="13" />
@@ -454,8 +553,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       v-if="isStoppedStatus(inst.status)"
                       type="button"
-                      class="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:opacity-45"
-                      :disabled="Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
+                      class="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:cursor-not-allowed disabled:opacity-40"
+                      :disabled="!isNodeOnline(group.nodeId) || Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
+                      :title="isNodeOnline(group.nodeId) ? '启动实例' : OFFLINE_ACTION_HINT"
                       @click="handleAction(group.nodeId, group.app, inst, 'start')"
                     >
                       <Play :size="13" />
@@ -465,8 +565,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <template v-else>
                       <button
                         type="button"
-                        class="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)] hover:text-[var(--fg)] disabled:opacity-45"
-                        :disabled="Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
+                        class="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-3)] hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-40"
+                        :disabled="!isNodeOnline(group.nodeId) || Boolean(cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id))"
+                        :title="isNodeOnline(group.nodeId) ? '重启实例' : OFFLINE_ACTION_HINT"
                         @click="handleAction(group.nodeId, group.app, inst, 'restart')"
                       >
                         <RotateCw :size="13" />
@@ -474,9 +575,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                       </button>
                       <button
                         type="button"
-                        class="inline-flex h-8 items-center gap-1 rounded-lg border border-red-500/35 px-2.5 text-xs font-medium text-red-400 transition-colors hover:border-red-500/70 hover:bg-red-500/12 disabled:opacity-40"
-                        :disabled="!inst.managed || cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)?.action === 'stop'"
-                        :title="inst.managed ? '优雅停止服务 (docker compose stop)' : '老业务 legacy 容器受保护，禁止直接停止'"
+                        class="inline-flex h-8 items-center gap-1 rounded-lg border border-red-500/35 px-2.5 text-xs font-medium text-red-400 transition-colors hover:border-red-500/70 hover:bg-red-500/12 disabled:cursor-not-allowed disabled:opacity-40"
+                        :disabled="!isNodeOnline(group.nodeId) || !inst.managed || cluster.activeTaskForInstance(group.nodeId, group.app.id, inst.instance_id)?.action === 'stop'"
+                        :title="!isNodeOnline(group.nodeId) ? OFFLINE_ACTION_HINT : inst.managed ? '优雅停止服务 (docker compose stop)' : '老业务 legacy 容器受保护，禁止直接停止'"
                         @click="handleAction(group.nodeId, group.app, inst, 'stop', false)"
                       >
                         <Square :size="12" />
@@ -489,8 +590,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       v-if="auth.canOperate && group.app.multi_instance && !isGrouped(group)"
                       type="button"
-                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--accent-ink)]"
-                      title="新增多实例"
+                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--accent-ink)] disabled:cursor-not-allowed disabled:opacity-35"
+                      :disabled="!isNodeOnline(group.nodeId)"
+                      :title="isNodeOnline(group.nodeId) ? '新增多实例' : OFFLINE_ACTION_HINT"
                       aria-label="新增多实例"
                       @click="emit('openAddInstance', { nodeId: group.nodeId, app: group.app })"
                     >
@@ -500,8 +602,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       v-if="auth.canOperate"
                       type="button"
-                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--fg)]"
-                      title="编辑配置"
+                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-35"
+                      :disabled="!isNodeOnline(group.nodeId)"
+                      :title="isNodeOnline(group.nodeId) ? '编辑配置' : OFFLINE_ACTION_HINT"
                       aria-label="编辑配置"
                       @click="emit('openConfig', { nodeId: group.nodeId, app: group.app, instance: inst })"
                     >
@@ -511,7 +614,7 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       type="button"
                       class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--fg)]"
-                      title="容器详情与实时日志"
+                      :title="isNodeOnline(group.nodeId) ? '容器详情与实时日志' : '查看实例详情（离线只读）'"
                       aria-label="容器详情与实时日志"
                       @click="emit('openDrawer', { nodeId: group.nodeId, app: group.app, instance: inst })"
                     >
@@ -521,8 +624,9 @@ function handleAction(nodeId: string, app: AppSummary, instance: InstanceSummary
                     <button
                       v-if="auth.canOperate && group.app.multi_instance && group.app.instances.length > 1"
                       type="button"
-                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-red-500/12 hover:text-red-400"
-                      title="删除此实例"
+                      class="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-red-500/12 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-35"
+                      :disabled="!isNodeOnline(group.nodeId)"
+                      :title="isNodeOnline(group.nodeId) ? '删除此实例' : OFFLINE_ACTION_HINT"
                       aria-label="删除此实例"
                       @click="emit('confirmDeleteInstance', { nodeId: group.nodeId, app: group.app, instance: inst })"
                     >

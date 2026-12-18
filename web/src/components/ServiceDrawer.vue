@@ -17,6 +17,7 @@ import {
   Settings2,
   ShieldCheck,
   Square,
+  WifiOff,
   Wrench,
   X,
   XCircle,
@@ -33,6 +34,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { copyText, formatDateTime, formatDeviceLabel, healthMeta, instanceStatusMeta } from '@/utils/format'
+import { getNodeStatusMeta, nodeLastSeenLabel, OFFLINE_ACTION_HINT } from '@/utils/nodeStatus'
 import LogViewer from './LogViewer.vue'
 
 const props = defineProps<{
@@ -71,6 +73,9 @@ const togglingMulti = ref(false)
 const settingsError = ref('')
 
 const liveTarget = computed(() => cluster.findInstance(props.nodeId, props.appId, props.instanceId))
+const nodeOverview = computed(() => liveTarget.value?.node ?? cluster.getNode(props.nodeId) ?? null)
+const nodeOnline = computed(() => Boolean(nodeOverview.value?.online))
+const nodeMeta = computed(() => (nodeOverview.value ? getNodeStatusMeta(nodeOverview.value) : null))
 const app = computed(() => liveTarget.value?.app ?? null)
 const instance = computed(() => liveTarget.value?.instance ?? null)
 
@@ -109,7 +114,10 @@ async function copyCmd(label: string, cmd: string) {
 }
 
 async function fetchRevisions() {
-  if (!props.nodeId || !props.appId) return
+  if (!props.nodeId || !props.appId || !nodeOnline.value) {
+    loadingRevisions.value = false
+    return
+  }
   loadingRevisions.value = true
   try {
     revisions.value = await api.listRevisions(props.nodeId, props.appId)
@@ -121,6 +129,7 @@ async function fetchRevisions() {
 }
 
 async function openRollbackModal(tag: string) {
+  if (!nodeOnline.value) return
   rollbackTarget.value = tag
   rollbackPreflight.value = null
   rollbackPreflightError.value = ''
@@ -176,6 +185,7 @@ const appHasLegacyRunning = computed(() =>
 )
 
 function openArchiveModal() {
+  if (!nodeOnline.value) return
   archiveStopRunning.value = appRunningInstances.value.length > 0
   archiveNote.value = ''
   archiveOpen.value = true
@@ -211,7 +221,7 @@ const isStopped = computed(() => {
 })
 
 function handleAction(action: InstanceActionType, force = false) {
-  if (!app.value || !instance.value) return
+  if (!app.value || !instance.value || !nodeOnline.value) return
   if (action === 'start' || action === 'stop' || action === 'recreate') {
     emit('confirmAction', { nodeId: props.nodeId, app: app.value, instance: instance.value, action, force })
     return
@@ -220,7 +230,7 @@ function handleAction(action: InstanceActionType, force = false) {
 }
 
 async function handleToggleMultiInstance() {
-  if (!app.value || togglingMulti.value) return
+  if (!app.value || togglingMulti.value || !nodeOnline.value) return
   settingsError.value = ''
   togglingMulti.value = true
   const nextVal = !app.value.multi_instance
@@ -257,13 +267,23 @@ watch(
       settingsError.value = ''
       window.addEventListener('keydown', onKeydown)
       document.body.style.overflow = 'hidden'
-      void fetchRevisions()
+      if (nodeOnline.value) {
+        void fetchRevisions()
+      } else {
+        revisions.value = []
+      }
     } else {
       window.removeEventListener('keydown', onKeydown)
       document.body.style.overflow = ''
     }
   },
 )
+
+watch(nodeOnline, (online, prev) => {
+  if (online && !prev && props.open) {
+    void fetchRevisions()
+  }
+})
 
 watch(activeTab, (tab) => {
   if (tab === 'revisions' && props.open) {
@@ -298,8 +318,16 @@ onBeforeUnmount(() => {
         <!-- Drawer Head -->
         <div class="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-4">
           <div class="min-w-0 space-y-1">
-            <p class="mono text-[10.5px] font-semibold tracking-[0.12em] text-[var(--muted)] uppercase">
-              服务实例详情 · {{ nodeId }}
+            <p class="mono flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-[var(--muted)] uppercase">
+              <span>服务实例详情 · {{ nodeId }}</span>
+              <span
+                v-if="!nodeOnline && nodeMeta"
+                class="inline-flex items-center gap-1 rounded border px-1.5 py-px text-[10px] tracking-normal normal-case"
+                :class="nodeMeta.badgeClass"
+              >
+                <WifiOff v-if="nodeMeta.kind === 'offline'" :size="10" aria-hidden="true" />
+                <span>{{ nodeMeta.label }}</span>
+              </span>
             </p>
             <h2 class="truncate text-[19px] font-semibold tracking-tight text-[var(--fg)]">
               {{ app?.name || appId }}
@@ -346,19 +374,37 @@ onBeforeUnmount(() => {
             @click="activeTab = 'revisions'"
           >
             <History :size="14" />
-            <span>历史快照 ({{ revisions.length }})</span>
+            <span>{{ nodeOnline ? `历史快照 (${revisions.length})` : '历史快照' }}</span>
           </button>
         </div>
 
         <!-- Drawer Body -->
         <div v-if="instance && app" class="flex-1 space-y-5 overflow-y-auto p-5">
+          <div
+            v-if="!nodeOnline"
+            class="flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed"
+            :class="
+              nodeMeta?.kind === 'maintenance'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                : 'border-red-500/40 bg-red-500/10 text-red-300'
+            "
+          >
+            <WifiOff :size="14" class="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              节点 <strong class="mono font-semibold">{{ nodeId }}</strong> 当前离线（最后上报
+              <span class="mono">{{ nodeOverview ? nodeLastSeenLabel(nodeOverview) : '-' }}</span>），以下仅展示缓存快照，启停、配置编辑、实时日志与历史快照已禁用。
+            </span>
+          </div>
+
           <!-- Tab 1: Overview & SSE Logs -->
           <template v-if="activeTab === 'overview'">
             <!-- Quick Actions -->
             <div v-if="auth.canOperate" class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="!nodeOnline"
+                :title="nodeOnline ? '编辑配置' : OFFLINE_ACTION_HINT"
                 @click="emit('openConfig', { nodeId, app, instance })"
               >
                 <Settings2 :size="14" />
@@ -368,7 +414,9 @@ onBeforeUnmount(() => {
               <button
                 v-if="app.multi_instance"
                 type="button"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#7042B3]/45 bg-[#7042B3]/14 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#7042B3]/24"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#7042B3]/45 bg-[#7042B3]/14 px-3 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[#7042B3]/24 disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="!nodeOnline"
+                :title="nodeOnline ? '新增实例' : OFFLINE_ACTION_HINT"
                 @click="emit('openAddInstance', { nodeId, app })"
               >
                 <Plus :size="14" />
@@ -378,7 +426,9 @@ onBeforeUnmount(() => {
               <button
                 v-if="isStopped"
                 type="button"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3 text-xs font-semibold text-white hover:bg-[#8253C7]"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-3 text-xs font-semibold text-white hover:bg-[#8253C7] disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="!nodeOnline"
+                :title="nodeOnline ? '启动实例' : OFFLINE_ACTION_HINT"
                 @click="handleAction('start')"
               >
                 <Play :size="13" />
@@ -388,7 +438,9 @@ onBeforeUnmount(() => {
               <template v-else>
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!nodeOnline"
+                  :title="nodeOnline ? '重启实例' : OFFLINE_ACTION_HINT"
                   @click="handleAction('restart')"
                 >
                   <RotateCw :size="13" />
@@ -396,8 +448,9 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:opacity-40"
-                  :disabled="!instance.managed"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!nodeOnline || !instance.managed"
+                  :title="!nodeOnline ? OFFLINE_ACTION_HINT : !instance.managed ? '老业务 legacy 容器受保护，禁止重建' : '强制重建容器'"
                   @click="handleAction('recreate')"
                 >
                   <Wrench :size="13" />
@@ -405,8 +458,9 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/40 px-3 text-xs font-medium text-red-400 hover:bg-red-500/12 disabled:opacity-40"
-                  :disabled="!instance.managed"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/40 px-3 text-xs font-medium text-red-400 hover:bg-red-500/12 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!nodeOnline || !instance.managed"
+                  :title="!nodeOnline ? OFFLINE_ACTION_HINT : !instance.managed ? '老业务 legacy 容器受保护，禁止直接停止' : '优雅停止实例'"
                   @click="handleAction('stop', false)"
                 >
                   <Square :size="12" />
@@ -414,9 +468,9 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/55 bg-red-500/15 px-3 text-xs font-semibold text-red-300 hover:bg-red-500/25 disabled:opacity-40"
-                  :disabled="!instance.managed"
-                  :title="instance.managed ? '立即发送 SIGKILL 强制终止容器并释放显存' : '老业务 legacy 容器受保护，禁止直接停止'"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/55 bg-red-500/15 px-3 text-xs font-semibold text-red-300 hover:bg-red-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!nodeOnline || !instance.managed"
+                  :title="!nodeOnline ? OFFLINE_ACTION_HINT : instance.managed ? '立即发送 SIGKILL 强制终止容器并释放显存' : '老业务 legacy 容器受保护，禁止直接停止'"
                   @click="handleAction('stop', true)"
                 >
                   <OctagonX :size="13" />
@@ -434,7 +488,9 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/35 px-3 text-xs font-medium text-red-300 hover:bg-red-500/12"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-500/35 px-3 text-xs font-medium text-red-300 hover:bg-red-500/12 disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="!nodeOnline"
+                :title="nodeOnline ? '下线并归档服务' : OFFLINE_ACTION_HINT"
                 @click="openArchiveModal"
               >
                 <Archive :size="13" />
@@ -463,7 +519,9 @@ onBeforeUnmount(() => {
               <div v-if="auth.canOperate && instance.managed" class="flex items-center gap-3 pt-0.5">
                 <button
                   type="button"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-black transition-colors hover:bg-amber-400"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-black transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-45"
+                  :disabled="!nodeOnline"
+                  :title="nodeOnline ? '立即重建生效' : OFFLINE_ACTION_HINT"
                   @click="handleAction('recreate')"
                 >
                   <Wrench :size="13" />
@@ -508,7 +566,8 @@ onBeforeUnmount(() => {
                     ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--fg-2)] hover:border-amber-500/50 hover:text-amber-200'
                     : 'border-[#7042B3]/55 bg-[#7042B3]/18 text-[var(--accent-ink)] hover:bg-[#7042B3]/30'
                 "
-                :disabled="togglingMulti"
+                :disabled="!nodeOnline || togglingMulti"
+                :title="nodeOnline ? undefined : OFFLINE_ACTION_HINT"
                 @click="handleToggleMultiInstance"
               >
                 {{ togglingMulti ? '更新中…' : app.multi_instance ? '切回单实例' : '开启多实例' }}
@@ -526,13 +585,14 @@ onBeforeUnmount(() => {
                 :instance-id="instanceId"
                 :container-names="containerNames"
                 :instance-status="instance.status"
+                :node-online="nodeOnline"
               />
             </section>
 
             <!-- Container Breakdown -->
             <section class="space-y-2">
               <h3 class="mono text-[10.5px] font-semibold tracking-[0.1em] text-[var(--muted)] uppercase">
-                容器明细 ({{ instance.containers.length }})
+                容器明细 ({{ instance.containers.length }})<span v-if="!nodeOnline" class="ml-1.5 normal-case text-red-300/90">· 离线前缓存</span>
               </h3>
               <div class="divide-y divide-[var(--border-soft)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
                 <div
@@ -556,14 +616,18 @@ onBeforeUnmount(() => {
 
                     <div class="mono flex items-center gap-2 text-[11px]">
                       <span
-                        :class="{
-                          'text-emerald-400': instanceStatusMeta(c.status).tone === 'running',
-                          'text-amber-300': instanceStatusMeta(c.status).tone === 'pending',
-                          'text-red-400': instanceStatusMeta(c.status).tone === 'error',
-                          'text-[var(--muted)]': instanceStatusMeta(c.status).tone === 'stopped',
-                        }"
+                        :class="
+                          !nodeOnline
+                            ? 'text-[var(--muted)]'
+                            : {
+                                'text-emerald-400': instanceStatusMeta(c.status).tone === 'running',
+                                'text-amber-300': instanceStatusMeta(c.status).tone === 'pending',
+                                'text-red-400': instanceStatusMeta(c.status).tone === 'error',
+                                'text-[var(--muted)]': instanceStatusMeta(c.status).tone === 'stopped',
+                              }
+                        "
                       >
-                        {{ c.status }}
+                        {{ nodeOnline ? c.status : `离线前 ${c.status}` }}
                       </span>
                       <span v-if="c.status === 'running' && healthMeta(c.health).tone !== 'none'" class="text-[var(--muted)]">
                         · {{ c.health }}
@@ -647,7 +711,9 @@ onBeforeUnmount(() => {
               </p>
               <button
                 type="button"
-                class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] px-2.5 text-xs text-[var(--fg-2)] hover:bg-[var(--surface-2)]"
+                class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] px-2.5 text-xs text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-40"
+                :disabled="!nodeOnline || loadingRevisions"
+                :title="nodeOnline ? '刷新快照列表' : OFFLINE_ACTION_HINT"
                 @click="fetchRevisions"
               >
                 <RotateCw :size="12" :class="{ 'animate-spin': loadingRevisions }" />
@@ -655,7 +721,14 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div v-if="loadingRevisions" class="py-8 text-center text-sm text-[var(--muted)]">
+            <div
+              v-if="!nodeOnline"
+              class="rounded-xl border border-dashed border-red-500/35 bg-red-500/[0.05] px-4 py-10 text-center text-sm text-[var(--muted)]"
+            >
+              节点离线，无法从节点读取历史配置快照（<span class="mono">.revisions/</span>）
+            </div>
+
+            <div v-else-if="loadingRevisions" class="py-8 text-center text-sm text-[var(--muted)]">
               加载快照列表…
             </div>
 

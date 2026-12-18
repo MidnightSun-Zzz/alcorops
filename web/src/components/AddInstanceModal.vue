@@ -30,6 +30,7 @@ const submitting = ref(false)
 const errorMsg = ref('')
 
 const nodeOverview = computed(() => cluster.nodes.find((n) => n.node.id === props.nodeId) ?? null)
+const nodeOnline = computed(() => Boolean(nodeOverview.value?.online))
 const nodeCards = computed(() => nodeOverview.value?.hardware?.cards ?? [])
 const accelType = computed(
   () => props.app?.accelerator?.type || nodeOverview.value?.hardware?.accelerator || nodeOverview.value?.node.accelerator || '',
@@ -84,6 +85,10 @@ watch(
 
 async function handleCreate() {
   if (!props.app) return
+  if (!nodeOnline.value) {
+    errorMsg.value = '目标节点当前离线，暂无法创建新实例'
+    return
+  }
   errorMsg.value = ''
   const id = instanceId.value.trim()
   if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) {
@@ -150,6 +155,14 @@ async function handleCreate() {
           </div>
 
           <form class="space-y-4 p-5" @submit.prevent="handleCreate">
+            <div
+              v-if="!nodeOnline"
+              class="flex items-start gap-2 rounded-xl border border-red-500/45 bg-red-500/12 px-3 py-2 text-xs text-red-300"
+            >
+              <AlertCircle :size="14" class="mt-0.5 shrink-0 text-red-400" />
+              <span>目标节点当前离线，暂无法创建新实例。</span>
+            </div>
+
             <div
               v-if="errorMsg"
               class="flex items-start gap-2 rounded-xl border border-red-500/45 bg-red-500/12 px-3 py-2 text-xs text-red-200"
@@ -244,8 +257,8 @@ async function handleCreate() {
               </button>
               <button
                 type="submit"
-                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white hover:bg-[#8253C7] disabled:opacity-50"
-                :disabled="submitting"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white hover:bg-[#8253C7] disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="!nodeOnline || submitting"
               >
                 <Plus :size="14" />
                 <span>{{ submitting ? '创建中…' : '创建实例' }}</span>

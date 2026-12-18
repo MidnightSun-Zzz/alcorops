@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import * as api from '@/api/client'
 import type {
   ActionRequest,
@@ -10,6 +10,7 @@ import type {
   NodeOverview,
   Task,
 } from '@/api/types'
+import { getNodeStatusMeta, nodeCounts } from '@/utils/nodeStatus'
 import { useAuthStore } from './auth'
 import { useToastStore } from './toast'
 
@@ -33,11 +34,58 @@ export const useClusterStore = defineStore('cluster', () => {
   const lastSyncedAt = ref<Date | null>(null)
   const refreshing = ref(false)
   const runningTasks = ref<Record<string, Task>>({})
+  const nowTick = ref(Date.now())
+  const serverClockOffsetMs = ref(0)
+  const dismissedOfflineSig = ref('')
 
   let streamSub: api.StreamSubscription | null = null
+  let clockTimer: number | null = null
+  let hasInitializedNodes = false
+  const previousOnlineMap = new Map<string, boolean>()
   const taskPollTimers = new Map<string, number>()
 
   const nodes = computed<NodeOverview[]>(() => overview.value?.nodes ?? [])
+
+  const nodeSummary = computed(() => nodeCounts(nodes.value))
+
+  const alertOfflineNodes = computed<NodeOverview[]>(() =>
+    nodes.value.filter((n) => getNodeStatusMeta(n).isAlert),
+  )
+
+  const alertOfflineCount = computed(() => alertOfflineNodes.value.length)
+
+  const offlineBannerSignature = computed(() =>
+    alertOfflineNodes.value
+      .map((n) => n.node.id)
+      .sort()
+      .join(','),
+  )
+
+  const nowMs = computed(() => nowTick.value + serverClockOffsetMs.value)
+
+  function getNode(nodeId: string): NodeOverview | undefined {
+    return nodes.value.find((n) => n.node.id === nodeId)
+  }
+
+  function isNodeOnline(nodeId: string): boolean {
+    return Boolean(getNode(nodeId)?.online)
+  }
+
+  function dismissOfflineBanner() {
+    dismissedOfflineSig.value = offlineBannerSignature.value
+  }
+
+  function syncDocumentTitle(isPublic = false) {
+    if (typeof document === 'undefined') return
+    document.title = !isPublic && alertOfflineCount.value > 0
+      ? `[${alertOfflineCount.value}离线] AlcorOps`
+      : 'AlcorOps'
+  }
+
+  watch(alertOfflineCount, () => {
+    const auth = useAuthStore()
+    syncDocumentTitle(!auth.isAuthenticated)
+  })
 
   const allApps = computed<AppSummary[]>(() => {
     const out: AppSummary[] = []
@@ -78,8 +126,47 @@ export const useClusterStore = defineStore('cluster', () => {
   }
 
   function applyOverview(ov: ClusterOverview) {
+    const now = Date.now()
+    const serverTs = Date.parse(ov.timestamp)
+    if (Number.isFinite(serverTs)) {
+      serverClockOffsetMs.value = serverTs - now
+    }
+    nowTick.value = now
+
+    if (hasInitializedNodes) {
+      const toast = useToastStore()
+      for (const no of ov.nodes) {
+        const prev = previousOnlineMap.get(no.node.id)
+        if (prev === undefined) continue
+        const label = no.node.display_name || no.node.id
+        if (prev && !no.online) {
+          if (!no.node.agent_uninstalled && no.node.status !== 'maintenance') {
+            toast.push(
+              'error',
+              `节点已离线：${label}`,
+              `${no.node.id} (${no.node.ssh_host}) 连接已断开`,
+              8000,
+            )
+          }
+        } else if (!prev && no.online) {
+          toast.push(
+            'success',
+            `节点已恢复在线：${label}`,
+            `${no.node.id} (${no.node.ssh_host}) 已重新连接`,
+            5000,
+          )
+        }
+      }
+    }
+
+    previousOnlineMap.clear()
+    for (const no of ov.nodes) {
+      previousOnlineMap.set(no.node.id, no.online)
+    }
+    hasInitializedNodes = true
+
     overview.value = ov
-    lastSyncedAt.value = new Date()
+    lastSyncedAt.value = new Date(now)
 
     if (!userPickedScope.value && ov.nodes.length === 1) {
       selectedScope.value = ov.nodes[0].node.id
@@ -115,6 +202,12 @@ export const useClusterStore = defineStore('cluster', () => {
         }
       },
     })
+    if (clockTimer === null) {
+      nowTick.value = Date.now()
+      clockTimer = window.setInterval(() => {
+        nowTick.value = Date.now()
+      }, 30000)
+    }
     void hydrateActiveTasks()
   }
 
@@ -123,6 +216,10 @@ export const useClusterStore = defineStore('cluster', () => {
       streamSub.close()
       streamSub = null
     }
+    if (clockTimer !== null) {
+      window.clearInterval(clockTimer)
+      clockTimer = null
+    }
     sseState.value = 'disconnected'
     if (clearTasks) {
       for (const timer of taskPollTimers.values()) {
@@ -130,6 +227,12 @@ export const useClusterStore = defineStore('cluster', () => {
       }
       taskPollTimers.clear()
       runningTasks.value = {}
+      overview.value = null
+      previousOnlineMap.clear()
+      hasInitializedNodes = false
+      dismissedOfflineSig.value = ''
+      serverClockOffsetMs.value = 0
+      syncDocumentTitle(true)
     }
   }
 
@@ -140,12 +243,22 @@ export const useClusterStore = defineStore('cluster', () => {
       const ov = await api.getOverview()
       applyOverview(ov)
       if (showToast) {
-        toast.push(
-          'info',
-          `已同步 ${ov.nodes.length} 台节点`,
-          `共 ${totalInstances.value} 个服务实例`,
-          3000,
-        )
+        const offlineCount = alertOfflineCount.value
+        if (offlineCount > 0) {
+          toast.push(
+            'warn',
+            `已同步 ${ov.nodes.length} 台节点（${offlineCount} 台离线）`,
+            `共 ${totalInstances.value} 个服务实例，离线节点仅展示缓存`,
+            4200,
+          )
+        } else {
+          toast.push(
+            'info',
+            `已同步 ${ov.nodes.length} 台节点`,
+            `共 ${totalInstances.value} 个服务实例`,
+            3000,
+          )
+        }
       }
     } catch (err) {
       if (showToast) {
@@ -280,6 +393,12 @@ export const useClusterStore = defineStore('cluster', () => {
   return {
     overview,
     nodes,
+    nodeSummary,
+    alertOfflineNodes,
+    alertOfflineCount,
+    offlineBannerSignature,
+    dismissedOfflineSig,
+    nowMs,
     allApps,
     totalInstances,
     selectedScope,
@@ -288,6 +407,10 @@ export const useClusterStore = defineStore('cluster', () => {
     refreshing,
     runningTasks,
     runningTaskCount,
+    getNode,
+    isNodeOnline,
+    dismissOfflineBanner,
+    syncDocumentTitle,
     activeTaskForInstance,
     setScope,
     startStream,

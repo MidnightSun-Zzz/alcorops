@@ -35,6 +35,7 @@ const preflightError = ref('')
 const stopConflicts = ref(false)
 
 const nodeOverview = computed(() => cluster.nodes.find((n) => n.node.id === props.nodeId) ?? null)
+const nodeOnline = computed(() => Boolean(nodeOverview.value?.online))
 const liveApp = computed(
   () => nodeOverview.value?.apps?.find((a) => a.id === props.app?.id) ?? props.app,
 )
@@ -127,7 +128,7 @@ const hasManageableConflicts = computed(() => {
 })
 
 async function runInstancePreflight(updatesOverride?: Record<string, string>): Promise<PreflightResponse | null> {
-  if (!props.app || !props.instance) return null
+  if (!props.app || !props.instance || !nodeOnline.value) return null
   const updates = updatesOverride ?? validateBeforeSubmit()
   if (!updates) return null
   preflightLoading.value = true
@@ -149,7 +150,10 @@ async function runInstancePreflight(updatesOverride?: Record<string, string>): P
 }
 
 async function fetchImages() {
-  if (!props.nodeId) return
+  if (!props.nodeId || !nodeOnline.value) {
+    nodeImages.value = []
+    return
+  }
   try {
     nodeImages.value = await api.listNodeImages(props.nodeId)
   } catch {
@@ -196,6 +200,10 @@ function validateBeforeSubmit(): Record<string, string> | null {
 
 async function submit(andRecreate: boolean) {
   if (!props.app || !props.instance) return
+  if (!nodeOnline.value) {
+    errorMsg.value = '节点当前离线，暂无法保存配置或触发重建'
+    return
+  }
   errorMsg.value = ''
   const updates = validateBeforeSubmit()
   if (!updates) return
@@ -239,7 +247,7 @@ async function submit(andRecreate: boolean) {
 }
 
 async function handleToggleMultiInstance() {
-  if (!props.app || togglingMulti.value) return
+  if (!props.app || togglingMulti.value || !nodeOnline.value) return
   errorMsg.value = ''
   togglingMulti.value = true
   try {
@@ -325,6 +333,14 @@ onBeforeUnmount(() => {
           <div class="grid flex-1 grid-cols-1 gap-5 overflow-y-auto p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(240px,0.85fr)]">
             <!-- Form fields -->
             <div class="space-y-4">
+              <div
+                v-if="!nodeOnline"
+                class="flex items-start gap-2 rounded-xl border border-red-500/45 bg-red-500/12 px-3.5 py-2.5 text-xs text-red-300"
+              >
+                <AlertCircle :size="15" class="mt-0.5 shrink-0 text-red-400" />
+                <span>目标节点当前离线，暂无法执行预检、保存配置或重建容器。</span>
+              </div>
+
               <div
                 v-if="errorMsg"
                 class="flex items-start gap-2 rounded-xl border border-red-500/45 bg-red-500/12 px-3.5 py-2.5 text-xs text-red-200"
@@ -479,8 +495,8 @@ onBeforeUnmount(() => {
                 </div>
                 <button
                   type="button"
-                  class="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--fg-2)] transition-colors hover:border-[#7042B3]/60 hover:text-[var(--accent-ink)] disabled:opacity-50"
-                  :disabled="togglingMulti || saving"
+                  class="h-7 w-full rounded-md border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--fg-2)] transition-colors hover:border-[#7042B3]/60 hover:text-[var(--accent-ink)] disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="!nodeOnline || togglingMulti || saving"
                   @click="handleToggleMultiInstance"
                 >
                   {{ togglingMulti ? '更新中…' : isMultiInstance ? '切回单实例模式' : '开启多实例（解锁 + 新增实例）' }}
@@ -499,8 +515,8 @@ onBeforeUnmount(() => {
                   </span>
                   <button
                     type="button"
-                    class="h-6 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:opacity-50"
-                    :disabled="preflightLoading || saving || changedEntries.length === 0"
+                    class="h-6 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--fg-2)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-50"
+                    :disabled="!nodeOnline || preflightLoading || saving || changedEntries.length === 0"
                     @click="runInstancePreflight()"
                   >
                     {{ preflightLoading ? '检查中…' : '执行预检' }}
@@ -564,8 +580,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 text-[13px] font-semibold text-[var(--fg)] transition-colors hover:bg-[var(--surface-3)] disabled:opacity-50"
-              :disabled="saving || changedEntries.length === 0"
+              class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 text-[13px] font-semibold text-[var(--fg)] transition-colors hover:bg-[var(--surface-3)] disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="!nodeOnline || saving || changedEntries.length === 0"
               @click="submit(false)"
             >
               <Save :size="14" />
@@ -573,8 +589,8 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:opacity-50"
-              :disabled="saving || changedEntries.length === 0"
+              class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[var(--accent-fill)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#8253C7] disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="!nodeOnline || saving || changedEntries.length === 0"
               @click="submit(true)"
             >
               <Wrench :size="14" />
