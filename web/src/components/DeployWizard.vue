@@ -16,6 +16,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  WifiOff,
   XCircle,
 } from 'lucide-vue-next'
 import * as api from '@/api/client'
@@ -27,11 +28,14 @@ import type {
   PreflightResponse,
   TemplateInfo,
 } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatBytes, mibToGiB } from '@/utils/format'
+import { getNodeStatusMeta, nodeOfflineDuration, sortNodesByAttention } from '@/utils/nodeStatus'
 
 const router = useRouter()
+const auth = useAuthStore()
 const cluster = useClusterStore()
 const toast = useToastStore()
 
@@ -90,6 +94,8 @@ const preflightDirty = ref(true)
 const onlineNodes = computed<NodeOverview[]>(() =>
   cluster.nodes.filter((n) => n.online && n.node.status !== 'maintenance'),
 )
+
+const sortedNodes = computed<NodeOverview[]>(() => sortNodesByAttention(cluster.nodes))
 
 const selectedNode = computed<NodeOverview | null>(
   () => cluster.nodes.find((n) => n.node.id === selectedNodeId.value) ?? null,
@@ -741,52 +747,93 @@ onMounted(async () => {
       <div class="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-[var(--fg)]">选择目标在线算力节点</h2>
-          <span class="mono text-xs text-[var(--muted)]">{{ onlineNodes.length }}/{{ cluster.nodes.length }} 可部署</span>
+          <span
+            class="mono text-xs"
+            :class="
+              cluster.nodes.length > 0 && onlineNodes.length === 0 && cluster.alertOfflineCount > 0
+                ? 'font-semibold text-red-300'
+                : 'text-[var(--muted)]'
+            "
+          >
+            {{ onlineNodes.length }}/{{ cluster.nodes.length }} 可部署
+          </span>
         </div>
 
         <div v-if="cluster.nodes.length === 0" class="rounded-xl border border-dashed border-[var(--border)] p-6 text-center text-xs text-[var(--muted)]">
-          暂无已注册算力节点，请先在「用户与节点」中注册并上线节点。
+          暂无已注册算力节点，请先在「节点管理」中注册并上线节点。
         </div>
 
-        <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <button
-            v-for="no in cluster.nodes"
-            :key="no.node.id"
-            type="button"
-            :disabled="!no.online || no.node.status === 'maintenance'"
-            class="flex flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45"
+        <template v-else>
+          <div
+            v-if="onlineNodes.length === 0"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
             :class="
-              selectedNodeId === no.node.id
-                ? 'border-[#7042B3] bg-[#7042B3]/16 text-[var(--fg)]'
-                : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
+              cluster.alertOfflineCount > 0
+                ? 'border-red-500/35 bg-red-500/10 text-red-300'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
             "
-            @click="onSelectNode(no.node.id)"
           >
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <Server :size="15" class="text-[var(--accent-ink)]" />
-                <span class="mono text-sm font-semibold">{{ no.node.id }}</span>
-              </div>
-              <span
-                class="mono rounded-full border px-2 py-0.5 text-[10.5px]"
-                :class="
-                  no.node.status === 'maintenance'
-                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                    : no.online
-                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                      : 'border-[var(--border)] text-[var(--muted)]'
-                "
-              >
-                {{ no.node.status === 'maintenance' ? '维护中' : no.online ? '在线' : no.node.status }}
+            <div class="flex items-center gap-2">
+              <WifiOff :size="14" class="shrink-0" aria-hidden="true" />
+              <span>
+                {{
+                  cluster.alertOfflineCount > 0
+                    ? `当前暂无可部署的在线节点（${cluster.alertOfflineCount} 台异常离线），请等待节点恢复后再执行部署。`
+                    : '当前节点均处于维护中或待接入状态，暂无可部署的在线节点。'
+                }}
               </span>
             </div>
-            <div class="mono text-[11.5px] text-[var(--muted)]">
-              {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ×{{ no.hardware?.cards.length || no.node.gpu_count }} ·
-              已用 {{ mibToGiB(no.hardware?.total_vram_used_mib || 0, 0) }} /
-              {{ mibToGiB(no.hardware?.total_vram_total_mib || no.node.gpu_count * no.node.gpu_vram_mib, 0) }} GiB
-            </div>
-          </button>
-        </div>
+            <RouterLink
+              v-if="auth.isAdmin"
+              to="/nodes"
+              class="inline-flex h-7 shrink-0 items-center rounded-md border border-red-500/45 bg-red-500/15 px-2.5 text-[11.5px] font-semibold text-red-300 no-underline hover:bg-red-500/24"
+            >
+              前往节点管理
+            </RouterLink>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <button
+              v-for="no in sortedNodes"
+              :key="no.node.id"
+              type="button"
+              :disabled="!no.online || no.node.status === 'maintenance'"
+              class="flex flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-65"
+              :class="
+                getNodeStatusMeta(no).isAlert
+                  ? 'border-dashed border-red-500/40 bg-red-500/[0.04] text-[var(--muted)]'
+                  : selectedNodeId === no.node.id
+                    ? 'border-[#7042B3] bg-[#7042B3]/16 text-[var(--fg)]'
+                    : 'border-[var(--border)] bg-[var(--field)] text-[var(--fg-2)] hover:border-[var(--border-strong)]'
+              "
+              @click="onSelectNode(no.node.id)"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-2">
+                  <WifiOff v-if="getNodeStatusMeta(no).kind === 'offline'" :size="15" class="shrink-0 text-red-400" aria-hidden="true" />
+                  <Server v-else :size="15" class="shrink-0 text-[var(--accent-ink)]" />
+                  <span class="mono truncate text-sm font-semibold">{{ no.node.id }}</span>
+                </div>
+                <span
+                  class="mono shrink-0 rounded-full border px-2 py-0.5 text-[10.5px]"
+                  :class="getNodeStatusMeta(no).badgeClass"
+                >
+                  {{ getNodeStatusMeta(no).label }}
+                </span>
+              </div>
+              <div class="mono text-[11.5px] text-[var(--muted)]">
+                {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ×{{ no.hardware?.cards.length || no.node.gpu_count }} ·
+                <template v-if="getNodeStatusMeta(no).isAlert && nodeOfflineDuration(no, cluster.nowMs)">
+                  <span class="text-red-300">已离线 {{ nodeOfflineDuration(no, cluster.nowMs) }}</span>
+                </template>
+                <template v-else>
+                  已用 {{ mibToGiB(no.hardware?.total_vram_used_mib || 0, 0) }} /
+                  {{ mibToGiB(no.hardware?.total_vram_total_mib || no.node.gpu_count * no.node.gpu_vram_mib, 0) }} GiB<span v-if="!no.online && no.hardware"> (缓存)</span>
+                </template>
+              </div>
+            </button>
+          </div>
+        </template>
       </div>
 
       <!-- Template Selection -->

@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { AlertTriangle, Archive, Network, Play, RotateCcw, Square, X } from 'lucide-vue-next'
+import { AlertTriangle, Archive, Network, Play, RotateCcw, Square, WifiOff, X } from 'lucide-vue-next'
 import * as api from '@/api/client'
-import type { AppSummary, ArchivedAppInfo, InstanceActionType, InstanceSummary } from '@/api/types'
+import type { AppSummary, ArchivedAppInfo, InstanceActionType, InstanceSummary, NodeOverview } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatDateTime, mibToGiB, parseDeviceIndices } from '@/utils/format'
+import {
+  getNodeStatusMeta,
+  nodeLastSeenLabel,
+  nodeOfflineDuration,
+  sortNodesByAttention,
+} from '@/utils/nodeStatus'
 import AppShell from '@/components/AppShell.vue'
 import GpuGrid from '@/components/GpuGrid.vue'
 import ServiceList, { type InstanceTarget } from '@/components/ServiceList.vue'
@@ -29,6 +35,34 @@ const archivesLoading = ref(false)
 const restoringArchiveId = ref('')
 
 const onlineNodes = computed(() => cluster.nodes.filter((n) => n.online))
+
+const sortedNodes = computed<NodeOverview[]>(() => sortNodesByAttention(cluster.nodes))
+
+function nodeChipSuffix(no: NodeOverview): string {
+  const meta = getNodeStatusMeta(no)
+  if (!no.online) {
+    if (meta.kind === 'uninstalled') return meta.label
+    if (meta.kind === 'maintenance') return '维护·离线'
+    return '离线'
+  }
+  if (no.hardware) {
+    return `${mibToGiB(no.hardware.total_vram_used_mib, 0)}/${mibToGiB(no.hardware.total_vram_total_mib, 0)}G`
+  }
+  return '在线'
+}
+
+function nodeChipTitle(no: NodeOverview): string {
+  const meta = getNodeStatusMeta(no)
+  const name = no.node.display_name || no.node.id
+  if (!no.online) {
+    const dur = nodeOfflineDuration(no, cluster.nowMs)
+    const cache = no.hardware
+      ? `缓存 ${mibToGiB(no.hardware.total_vram_used_mib, 0)}/${mibToGiB(no.hardware.total_vram_total_mib, 0)}G · `
+      : ''
+    return `${name} · ${meta.label}${dur ? `（已离线 ${dur} · ${cache}最后上报 ${nodeLastSeenLabel(no)}）` : ''}`
+  }
+  return `${name} · ${meta.label}`
+}
 
 async function loadNodeArchives(nodeId: string) {
   if (!nodeId) {
@@ -370,21 +404,39 @@ onBeforeUnmount(() => {
           <Network :size="13" />
           <span>全部节点</span>
           <span class="mono text-[11px] opacity-80">{{ clusterPct }}%</span>
+          <span
+            v-if="cluster.alertOfflineCount > 0"
+            class="mono rounded-full bg-red-500/18 px-1.5 py-px text-[10px] font-semibold text-red-300"
+          >
+            {{ cluster.alertOfflineCount }} 离线
+          </span>
         </button>
 
         <button
-          v-for="no in cluster.nodes"
+          v-for="no in sortedNodes"
           :key="no.node.id"
           type="button"
+          :title="nodeChipTitle(no)"
           class="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors"
           :class="
-            cluster.selectedScope === no.node.id
-              ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
-              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
+            getNodeStatusMeta(no).isAlert
+              ? cluster.selectedScope === no.node.id
+                ? 'border-red-500/65 bg-red-500/16 text-red-300'
+                : 'border-red-500/35 bg-red-500/[0.06] text-red-300 hover:border-red-500/55 hover:bg-red-500/12'
+              : cluster.selectedScope === no.node.id
+                ? 'border-[#7042B3]/60 bg-[#7042B3]/18 text-[var(--accent-ink)]'
+                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)] hover:border-[var(--border-strong)] hover:text-[var(--fg)]'
           "
           @click="cluster.setScope(no.node.id)"
         >
+          <WifiOff
+            v-if="getNodeStatusMeta(no).kind === 'offline'"
+            :size="12"
+            class="shrink-0"
+            aria-hidden="true"
+          />
           <span
+            v-else
             class="h-1.5 w-1.5 rounded-full"
             :class="
               no.node.status === 'maintenance'
@@ -395,12 +447,11 @@ onBeforeUnmount(() => {
             "
           />
           <span class="mono">{{ no.node.id }}</span>
-          <span class="mono text-[11px] opacity-80">
-            {{
-              no.hardware
-                ? `${mibToGiB(no.hardware.total_vram_used_mib, 0)}/${mibToGiB(no.hardware.total_vram_total_mib, 0)}G`
-                : '离线'
-            }}
+          <span
+            class="mono text-[11px]"
+            :class="getNodeStatusMeta(no).isAlert ? 'font-semibold' : 'opacity-80'"
+          >
+            {{ nodeChipSuffix(no) }}
           </span>
         </button>
 
@@ -598,7 +649,13 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="max-h-80 space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
-              <p v-if="!archiveNodeId" class="py-6 text-center text-[var(--muted)]">暂无在线节点可供查询归档</p>
+              <p v-if="!archiveNodeId" class="py-6 text-center text-[var(--muted)]">
+                {{
+                  cluster.alertOfflineCount > 0
+                    ? `暂无在线节点（当前 ${cluster.alertOfflineCount} 台异常离线），恢复在线后可查询与恢复归档`
+                    : '暂无在线节点可供查询归档'
+                }}
+              </p>
               <p v-else-if="archivesLoading" class="py-6 text-center text-[var(--muted)]">加载归档列表…</p>
               <p v-else-if="archivesList.length === 0" class="py-6 text-center text-[var(--muted)]">该节点暂无已归档服务</p>
               <div

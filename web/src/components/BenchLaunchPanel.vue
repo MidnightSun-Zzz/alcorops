@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { AlertTriangle, Lock, Play, Plus, Server, Sliders, Trash2, Zap } from 'lucide-vue-next'
+import { AlertTriangle, Lock, Play, Plus, Server, Sliders, Trash2, WifiOff, Zap } from 'lucide-vue-next'
 import * as api from '@/api/client'
 import type {
   AppSummary,
@@ -12,6 +12,7 @@ import type {
   NodeOverview,
   StartBenchRequest,
 } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatDeviceLabel } from '@/utils/format'
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   started: [run: BenchRunDetail]
 }>()
 
+const auth = useAuthStore()
 const cluster = useClusterStore()
 const toast = useToastStore()
 
@@ -78,7 +80,7 @@ const selectedNodeAccel = computed(() =>
 
 const runningInstances = computed<InstanceOption[]>(() => {
   const no = selectedNode.value
-  if (!no) return []
+  if (!no || !no.online || no.node.status === 'maintenance') return []
   const out: InstanceOption[] = []
   for (const app of no.apps ?? []) {
     const isLLM = app.category === 'llm' || app.api?.protocol === 'openai-chat'
@@ -115,7 +117,13 @@ const activePresetObj = computed(() =>
 watch(
   onlineNodes,
   (list) => {
-    if (list.length > 0 && !list.some((n) => n.node.id === selectedNodeId.value)) {
+    if (list.length === 0) {
+      selectedNodeId.value = ''
+      presetsResp.value = null
+      presetsErr.value = ''
+      return
+    }
+    if (!list.some((n) => n.node.id === selectedNodeId.value)) {
       selectedNodeId.value = list[0].node.id
     }
   },
@@ -278,6 +286,38 @@ async function submitBenchmark() {
       </div>
     </div>
 
+    <div
+      v-if="cluster.overview && onlineNodes.length === 0"
+      class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
+      :class="
+        cluster.alertOfflineCount > 0
+          ? 'border-red-500/35 bg-red-500/10 text-red-300'
+          : cluster.nodes.length === 0
+            ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]'
+            : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+      "
+    >
+      <div class="flex items-center gap-2">
+        <WifiOff :size="14" class="shrink-0" aria-hidden="true" />
+        <span>
+          {{
+            cluster.nodes.length === 0
+              ? '暂无已注册算力节点，请先注册并上线节点。'
+              : cluster.alertOfflineCount > 0
+                ? `当前无在线节点（${cluster.alertOfflineCount} 台异常离线），无法发起压测。`
+                : '当前节点均处于维护中或待接入状态，暂无可用于压测的节点。'
+          }}
+        </span>
+      </div>
+      <RouterLink
+        v-if="auth.isAdmin"
+        to="/nodes"
+        class="inline-flex h-7 shrink-0 items-center rounded-md border border-red-500/45 bg-red-500/15 px-2.5 text-[11.5px] font-semibold text-red-300 no-underline hover:bg-red-500/24"
+      >
+        前往节点管理
+      </RouterLink>
+    </div>
+
     <div class="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <!-- Target Node & Instance -->
       <div class="grid min-w-0 gap-4 content-start">
@@ -285,8 +325,10 @@ async function submitBenchmark() {
           <label class="text-xs font-medium text-[var(--fg-2)]">目标算力节点</label>
           <select
             v-model="selectedNodeId"
-            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#7042B3]"
+            :disabled="onlineNodes.length === 0"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#7042B3] disabled:cursor-not-allowed disabled:opacity-50"
           >
+            <option v-if="onlineNodes.length === 0" value="" disabled>暂无在线算力节点</option>
             <option v-for="no in onlineNodes" :key="no.node.id" :value="no.node.id">
               {{ no.node.id }} · {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ({{ no.hardware?.cards.length || no.node.gpu_count }} 卡)
             </option>
@@ -317,13 +359,16 @@ async function submitBenchmark() {
           <label class="text-xs font-medium text-[var(--fg-2)]">压测目标模型实例（运行中）</label>
           <select
             v-model="selectedInstanceKey"
-            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#7042B3]"
+            :disabled="onlineNodes.length === 0 || runningInstances.length === 0"
+            class="h-9 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-[var(--fg)] focus:border-[#7042B3] disabled:cursor-not-allowed disabled:opacity-50"
           >
+            <option v-if="onlineNodes.length === 0" value="" disabled>请先恢复在线节点</option>
+            <option v-else-if="runningInstances.length === 0" value="" disabled>暂无运行中的模型实例</option>
             <option v-for="opt in runningInstances" :key="opt.key" :value="opt.key">
               {{ opt.key }} · {{ opt.modelName }} (:{{ opt.inst.port || '-' }}, {{ formatDeviceLabel(opt.inst.devices, selectedNodeAccel) }})
             </option>
           </select>
-          <p v-if="runningInstances.length === 0" class="text-xs text-amber-300">
+          <p v-if="onlineNodes.length > 0 && runningInstances.length === 0" class="text-xs text-amber-300">
             该节点暂无运行中的模型实例，请先在模型控制台启动目标服务。
           </p>
         </div>

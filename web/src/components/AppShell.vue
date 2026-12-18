@@ -13,15 +13,24 @@ import {
   Server,
   ShieldCheck,
   Users,
+  WifiOff,
   X,
 } from 'lucide-vue-next'
 import * as api from '@/api/client'
+import type { NodeOverview } from '@/api/types'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
 import { accelDisplay, formatClock, mibToGiB } from '@/utils/format'
+import {
+  getNodeStatusMeta,
+  nodeDisplayName,
+  nodeLastSeenLabel,
+  nodeOfflineDuration,
+  sortNodesByAttention,
+} from '@/utils/nodeStatus'
 
 const props = withDefaults(
   defineProps<{
@@ -98,9 +107,29 @@ async function handleChangePassword() {
   }
 }
 
-const onlineCount = computed(
-  () => cluster.nodes.filter((n) => n.online && n.node.status !== 'maintenance').length,
+const nodeSummary = computed(() => cluster.nodeSummary)
+
+const sortedNodes = computed<NodeOverview[]>(() => sortNodesByAttention(cluster.nodes))
+
+const allNodesUnreachable = computed(
+  () => nodeSummary.value.offline > 0 && nodeSummary.value.reachable === 0,
 )
+
+const showGlobalOfflineBanner = computed(() => {
+  if (cluster.alertOfflineCount === 0) return false
+  if (allNodesUnreachable.value) return true
+  return cluster.dismissedOfflineSig !== cluster.offlineBannerSignature
+})
+
+const singleOfflineAlert = computed<NodeOverview | null>(() =>
+  cluster.alertOfflineNodes.length === 1 ? cluster.alertOfflineNodes[0] : null,
+)
+
+const multiOfflineNames = computed(() => {
+  const list = cluster.alertOfflineNodes
+  const head = list.slice(0, 3).map((n) => n.node.display_name || n.node.id).join('、')
+  return list.length > 3 ? `${head} 等 ${list.length} 台` : head
+})
 
 const clusterStats = computed(() => {
   let cards = 0
@@ -120,16 +149,33 @@ const clusterStats = computed(() => {
   return { cards, usedMiB, totalMiB }
 })
 
-function nodeVramPct(nodeId: string): number {
-  const no = cluster.nodes.find((n) => n.node.id === nodeId)
-  if (!no?.hardware || no.hardware.total_vram_total_mib <= 0) return 0
+function nodeVramPct(no: NodeOverview): number {
+  if (!no.hardware || no.hardware.total_vram_total_mib <= 0) return 0
   return Math.min(100, Math.round((no.hardware.total_vram_used_mib / no.hardware.total_vram_total_mib) * 100))
 }
 
-function nodeDotClass(status: string, online: boolean): string {
-  if (status === 'maintenance') return 'bg-amber-400 dot-pulse'
-  if (online) return 'bg-emerald-400 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]'
-  return 'border-[1.5px] border-[var(--muted)] bg-transparent'
+function nodeRailTitle(no: NodeOverview): string {
+  const meta = getNodeStatusMeta(no)
+  const name = nodeDisplayName(no)
+  if (meta.isOffline) {
+    const dur = nodeOfflineDuration(no, cluster.nowMs)
+    const suffix = dur ? `已离线 ${dur} · 最后上报 ${nodeLastSeenLabel(no)}` : `最后上报 ${nodeLastSeenLabel(no)}`
+    return `${name} · ${meta.label}（${suffix}）`
+  }
+  return `${name} · ${meta.label} · 显存 ${nodeVramPct(no)}%`
+}
+
+function handleOfflinePillClick() {
+  if (auth.isAdmin) {
+    void router.push('/nodes')
+    return
+  }
+  const first = cluster.alertOfflineNodes[0]
+  if (first) {
+    selectNodeScope(first.node.id)
+  } else if (route.name !== 'workbench') {
+    void router.push('/')
+  }
 }
 
 function selectNodeScope(nodeId: string) {
@@ -249,7 +295,16 @@ function handleRefresh() {
         >
           <Server :size="16" class="shrink-0" />
           <span class="flex-1">节点管理</span>
-          <span class="mono rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+          <span
+            v-if="nodeSummary.offline > 0"
+            class="mono rounded-full border border-red-500/45 bg-red-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-red-300"
+          >
+            {{ nodeSummary.offline }} 离线
+          </span>
+          <span
+            v-else
+            class="mono rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[11px] text-[var(--muted)]"
+          >
             {{ cluster.nodes.length }}
           </span>
         </RouterLink>
@@ -275,46 +330,92 @@ function handleRefresh() {
           <span class="mono text-[10.5px] font-semibold tracking-[0.1em] text-[var(--muted)] uppercase">
             算力节点
           </span>
-          <span class="mono text-[11px] text-[var(--muted)]">
-            {{ onlineCount }}/{{ cluster.nodes.length }} 在线
+          <span
+            class="mono text-[11px]"
+            :class="
+              nodeSummary.offline > 0
+                ? 'font-semibold text-red-300'
+                : nodeSummary.maintenance > 0
+                  ? 'text-amber-300'
+                  : 'text-[var(--muted)]'
+            "
+          >
+            {{ nodeSummary.online }}/{{ nodeSummary.total }} 在线
           </span>
         </div>
 
         <div class="grid gap-1">
           <button
-            v-for="no in cluster.nodes"
+            v-for="no in sortedNodes"
             :key="no.node.id"
             type="button"
-            class="grid w-full grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 text-left transition-colors"
-            :class="
-              route.name === 'workbench' && cluster.selectedScope === no.node.id
-                ? 'border-[#7042B3]/45 bg-[#7042B3]/14 text-[var(--accent-ink)]'
-                : 'border-transparent bg-transparent text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]'
-            "
+            :title="nodeRailTitle(no)"
+            class="grid w-full grid-cols-[12px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 text-left transition-colors"
+            :class="[
+              getNodeStatusMeta(no).isAlert
+                ? route.name === 'workbench' && cluster.selectedScope === no.node.id
+                  ? 'border-red-500/55 bg-red-500/12 text-[var(--fg)]'
+                  : 'border-red-500/25 bg-red-500/[0.05] text-[var(--fg-2)] hover:border-red-500/45 hover:bg-red-500/10'
+                : route.name === 'workbench' && cluster.selectedScope === no.node.id
+                  ? 'border-[#7042B3]/45 bg-[#7042B3]/14 text-[var(--accent-ink)]'
+                  : 'border-transparent bg-transparent text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]',
+            ]"
             @click="selectNodeScope(no.node.id)"
           >
-            <span class="h-2 w-2 rounded-full" :class="nodeDotClass(no.node.status, no.online)" />
+            <WifiOff
+              v-if="getNodeStatusMeta(no).kind === 'offline'"
+              :size="12"
+              class="shrink-0 text-red-400"
+              aria-hidden="true"
+            />
+            <span
+              v-else
+              class="h-2 w-2 justify-self-center rounded-full"
+              :class="getNodeStatusMeta(no).dotClass"
+            />
             <span class="min-w-0 truncate">
               <span class="mono block truncate text-[12.5px] font-medium leading-tight">
                 {{ no.node.display_name || no.node.id }}
               </span>
-              <span class="mono block text-[10.5px] text-[var(--muted)]">
+              <span class="mono block truncate text-[10.5px] text-[var(--muted)]">
                 {{ accelDisplay(no.hardware?.accelerator || no.node.accelerator) }} ·
                 {{ no.hardware?.cards.length || no.node.gpu_count }} 卡
+                <template v-if="getNodeStatusMeta(no).isOffline && no.hardware">
+                  · 缓存 {{ nodeVramPct(no) }}%
+                </template>
               </span>
             </span>
-            <span class="mono text-[11px] text-[var(--muted)]">
-              {{ nodeVramPct(no.node.id) }}%
+            <span
+              v-if="getNodeStatusMeta(no).kind === 'offline'"
+              class="mono rounded border border-red-500/45 bg-red-500/14 px-1.5 py-px text-[10px] font-semibold text-red-300"
+            >
+              离线
+            </span>
+            <span
+              v-else-if="getNodeStatusMeta(no).kind === 'maintenance'"
+              class="mono rounded border border-amber-500/40 bg-amber-500/14 px-1.5 py-px text-[10px] text-amber-300"
+            >
+              维护
+            </span>
+            <span
+              v-else-if="getNodeStatusMeta(no).kind === 'uninstalled'"
+              class="mono rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-px text-[10px] text-[var(--muted)]"
+            >
+              {{ getNodeStatusMeta(no).label }}
+            </span>
+            <span v-else class="mono text-[11px] text-[var(--muted)]">
+              {{ nodeVramPct(no) }}%
             </span>
             <span class="alcor-bar col-span-full h-1.5">
               <span
                 class="alcor-bar-fill"
                 :class="{
-                  'bg-[var(--danger)]': nodeVramPct(no.node.id) >= 95,
-                  'bg-[var(--warn)]': nodeVramPct(no.node.id) >= 85 && nodeVramPct(no.node.id) < 95,
-                  'bg-[var(--meter)]': nodeVramPct(no.node.id) < 85,
+                  'alcor-bar-fill-stale': getNodeStatusMeta(no).isOffline,
+                  'bg-[var(--danger)]': !getNodeStatusMeta(no).isOffline && nodeVramPct(no) >= 95,
+                  'bg-[var(--warn)]': !getNodeStatusMeta(no).isOffline && nodeVramPct(no) >= 85 && nodeVramPct(no) < 95,
+                  'bg-[var(--meter)]': !getNodeStatusMeta(no).isOffline && nodeVramPct(no) < 85,
                 }"
-                :style="{ width: `${nodeVramPct(no.node.id)}%` }"
+                :style="{ width: `${nodeVramPct(no)}%` }"
               />
             </span>
           </button>
@@ -328,6 +429,9 @@ function handleRefresh() {
           共 <span class="mono text-[var(--fg-2)]">{{ clusterStats.cards }}</span> 张加速卡 · 已用
           <span class="mono text-[var(--fg-2)]">{{ mibToGiB(clusterStats.usedMiB, 0) }}</span> /
           <span class="mono">{{ mibToGiB(clusterStats.totalMiB, 0) }}</span> GiB
+          <span v-if="nodeSummary.offline > 0" class="mt-0.5 block text-[10.5px] text-red-300">
+            含 {{ nodeSummary.offline }} 台离线节点缓存
+          </span>
         </p>
 
         <!-- Download Deploy Skill -->
@@ -424,15 +528,53 @@ function handleRefresh() {
           </template>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2 sm:gap-2.5">
+          <button
+            v-if="props.showSync && cluster.overview && nodeSummary.total > 0 && nodeSummary.offline > 0"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-full border border-red-500/45 bg-red-500/12 px-2.5 py-1 text-[11px] font-semibold text-red-300 transition-colors hover:border-red-500/65 hover:bg-red-500/18"
+            :title="auth.isAdmin ? '前往节点管理排查离线节点' : '查看离线节点'"
+            @click="handleOfflinePillClick"
+          >
+            <WifiOff :size="12" class="shrink-0" aria-hidden="true" />
+            <span class="mono whitespace-nowrap">
+              {{
+                nodeSummary.online === 0
+                  ? `0/${nodeSummary.total} 节点在线`
+                  : `${nodeSummary.online}/${nodeSummary.total} 在线 · ${nodeSummary.offline} 离线`
+              }}
+            </span>
+          </button>
+          <span
+            v-else-if="props.showSync && cluster.overview && nodeSummary.total > 0"
+            class="hidden items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1 text-[11px] sm:inline-flex"
+            title="集群算力节点在线状态"
+          >
+            <span
+              class="h-1.5 w-1.5 rounded-full"
+              :class="
+                nodeSummary.maintenance > 0
+                  ? 'bg-amber-400'
+                  : nodeSummary.online > 0
+                    ? 'bg-emerald-400'
+                    : 'border border-[var(--muted)]'
+              "
+            />
+            <span class="mono text-[var(--fg-2)]">
+              {{ nodeSummary.online }}/{{ nodeSummary.total }} 节点在线
+            </span>
+          </span>
+
           <span
             v-if="props.showSync"
             class="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1 text-[11px]"
+            title="浏览器与控制面的 SSE 推送连接状态（不代表算力节点在线）"
           >
             <span
               class="h-1.5 w-1.5 rounded-full"
               :class="{
-                'bg-emerald-400 dot-live-ring': cluster.sseState === 'live',
+                'bg-emerald-400 dot-live-ring': cluster.sseState === 'live' && nodeSummary.offline === 0,
+                'bg-emerald-400/65': cluster.sseState === 'live' && nodeSummary.offline > 0,
                 'bg-amber-400 dot-pulse': cluster.sseState === 'connecting' || cluster.sseState === 'reconnecting',
                 'bg-[var(--muted)]': cluster.sseState === 'disconnected',
               }"
@@ -440,7 +582,7 @@ function handleRefresh() {
             <span class="text-[var(--muted)]">
               {{
                 cluster.sseState === 'live'
-                  ? 'SSE 实时'
+                  ? '控制面已连'
                   : cluster.sseState === 'reconnecting'
                     ? '重连中'
                     : cluster.sseState === 'connecting'
@@ -466,6 +608,65 @@ function handleRefresh() {
           </button>
         </div>
       </header>
+
+      <!-- Global Abnormal-Offline Alert Bar -->
+      <div
+        v-if="showGlobalOfflineBanner"
+        role="alert"
+        class="border-b border-red-500/35 bg-red-500/10 px-4 py-2 text-xs text-red-300 sm:px-7"
+      >
+        <div class="mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <WifiOff :size="14" class="shrink-0 text-red-400" aria-hidden="true" />
+            <p class="min-w-0 leading-snug">
+              <template v-if="singleOfflineAlert">
+                算力节点
+                <strong class="font-semibold text-[var(--fg)]">{{ nodeDisplayName(singleOfflineAlert) }}</strong>
+                <template v-if="nodeOfflineDuration(singleOfflineAlert, cluster.nowMs)">
+                  已离线
+                  <strong class="mono font-semibold">{{ nodeOfflineDuration(singleOfflineAlert, cluster.nowMs) }}</strong>
+                  <span class="mono ml-1 text-[11px] opacity-85">（最后上报 {{ nodeLastSeenLabel(singleOfflineAlert) }}）</span>
+                </template>
+                <template v-else>
+                  当前离线（尚未上报心跳）
+                </template>
+              </template>
+              <template v-else>
+                <strong class="font-semibold text-[var(--fg)]">{{ cluster.alertOfflineCount }} 台算力节点异常离线</strong>：
+                <span>{{ multiOfflineNames }}</span>，离线节点的监控与服务状态均为断联前缓存。
+              </template>
+            </p>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              v-if="singleOfflineAlert && !(route.name === 'workbench' && cluster.selectedScope === singleOfflineAlert.node.id)"
+              type="button"
+              class="inline-flex h-7 items-center rounded-md border border-red-500/40 bg-[var(--surface)]/75 px-2.5 text-[11.5px] font-medium text-red-300 transition-colors hover:border-red-500/65 hover:bg-red-500/15"
+              @click="selectNodeScope(singleOfflineAlert.node.id)"
+            >
+              查看节点
+            </button>
+            <RouterLink
+              v-if="auth.isAdmin && route.name !== 'nodes'"
+              to="/nodes"
+              class="inline-flex h-7 items-center rounded-md border border-red-500/45 bg-red-500/16 px-2.5 text-[11.5px] font-semibold text-red-300 no-underline transition-colors hover:border-red-500/70 hover:bg-red-500/24"
+            >
+              前往节点管理
+            </RouterLink>
+            <button
+              v-if="!allNodesUnreachable"
+              type="button"
+              class="grid h-6 w-6 place-items-center rounded text-red-300/80 transition-colors hover:bg-red-500/15 hover:text-red-300"
+              title="本次会话暂时收起（有新节点离线时将再次提示）"
+              aria-label="暂时收起离线提醒"
+              @click="cluster.dismissOfflineBanner()"
+            >
+              <X :size="13" />
+            </button>
+          </div>
+        </div>
+      </div>
 
       <main class="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-6 px-4 pt-6 pb-14 sm:px-7">
         <slot />

@@ -136,6 +136,37 @@
   transition: width 320ms var(--ease-standard), background-color 220ms var(--ease-standard);
 }
 
+/* Muted hatched meter & desaturated grid for cached offline node snapshots */
+.alcor-bar-fill-stale {
+  background-color: var(--faint);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    rgba(255, 255, 255, 0.22) 4px,
+    rgba(255, 255, 255, 0.22) 8px
+  );
+  opacity: 0.68;
+}
+
+:root[data-theme="light"] .alcor-bar-fill-stale {
+  background-color: var(--muted);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    rgba(255, 255, 255, 0.38) 4px,
+    rgba(255, 255, 255, 0.38) 8px
+  );
+  opacity: 0.52;
+}
+
+.alcor-stale-grid {
+  opacity: 0.8;
+  filter: saturate(0.2);
+  transition: opacity 220ms var(--ease-standard), filter 220ms var(--ease-standard);
+}
+
 /* Subtle pulsing status indicator */
 @keyframes alcor-pulse {
   0%, 100% {

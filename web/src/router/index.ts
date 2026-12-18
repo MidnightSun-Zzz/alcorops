@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useClusterStore } from '@/stores/cluster'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -86,8 +87,9 @@ router.beforeEach(async (to) => {
   return true
 })
 
-router.afterEach(() => {
-  document.title = 'AlcorOps'
+router.afterEach((to) => {
+  const cluster = useClusterStore()
+  cluster.syncDocumentTitle(Boolean(to.meta.public))
 })
 
 export default router

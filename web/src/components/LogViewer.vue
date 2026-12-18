@@ -12,13 +12,19 @@ interface LogEntry extends LogEvent {
   level: 'error' | 'warn' | 'info'
 }
 
-const props = defineProps<{
-  nodeId: string
-  appId: string
-  instanceId: string
-  containerNames: string[]
-  instanceStatus?: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    nodeId: string
+    appId: string
+    instanceId: string
+    containerNames: string[]
+    instanceStatus?: string
+    nodeOnline?: boolean
+  }>(),
+  {
+    nodeOnline: true,
+  },
+)
 
 const auth = useAuthStore()
 const toast = useToastStore()
@@ -28,7 +34,7 @@ const paused = ref(false)
 const autoScroll = ref(true)
 const keyword = ref('')
 const selectedContainer = ref('all')
-const streamStatus = ref<'connecting' | 'live' | 'ended' | 'error'>('connecting')
+const streamStatus = ref<'connecting' | 'live' | 'ended' | 'error' | 'offline'>('connecting')
 
 const shouldFollow = computed(() => {
   if (!props.instanceStatus) return true
@@ -146,11 +152,22 @@ async function copyAllLogs() {
   toast.push(ok ? 'success' : 'error', ok ? `已复制 ${filteredEntries.value.length} 行日志` : '复制失败')
 }
 
-function connect() {
+function connect(clearEntries = true) {
   disconnect()
   if (!auth.token) return
-  entries.value = []
-  buffered.value = []
+  if (!props.nodeOnline) {
+    if (clearEntries) {
+      entries.value = []
+      buffered.value = []
+    }
+    paused.value = false
+    streamStatus.value = 'offline'
+    return
+  }
+  if (clearEntries) {
+    entries.value = []
+    buffered.value = []
+  }
   paused.value = false
   resetOnNextOpen = false
   const follow = shouldFollow.value
@@ -202,18 +219,32 @@ watch(
     autoScroll.value = true
     paused.value = false
     selectedContainer.value = 'all'
-    connect()
+    connect(true)
   },
   { immediate: true },
 )
 
+watch(
+  () => props.nodeOnline,
+  (online, prev) => {
+    if (online === prev) return
+    if (!online) {
+      disconnect()
+      streamStatus.value = 'offline'
+    } else {
+      autoScroll.value = true
+      connect(true)
+    }
+  },
+)
+
 watch(shouldFollow, (next, prev) => {
-  if (next === prev) return
+  if (next === prev || !props.nodeOnline) return
   if (next) {
     autoScroll.value = true
-    connect()
+    connect(true)
   } else if (streamStatus.value !== 'ended') {
-    connect()
+    connect(true)
   }
 })
 
@@ -234,22 +265,24 @@ onBeforeUnmount(() => {
               'bg-emerald-400 dot-live-ring': streamStatus === 'live' && !paused,
               'bg-amber-400': paused || streamStatus === 'connecting',
               'bg-[var(--muted)]': streamStatus === 'ended',
-              'bg-red-400': streamStatus === 'error',
+              'bg-red-400': streamStatus === 'error' || streamStatus === 'offline',
             }"
           />
-          <span>
+          <span :class="{ 'text-red-300': streamStatus === 'offline' }">
             {{
-              paused
-                ? `已暂停 (+${buffered.length})`
-                : streamStatus === 'live'
-                  ? '实时流'
-                  : streamStatus === 'connecting'
-                    ? '连接中…'
-                    : streamStatus === 'ended'
-                      ? shouldFollow
-                        ? '日志流已结束'
-                        : '历史日志（已停止）'
-                      : '流已断开'
+              streamStatus === 'offline'
+                ? '节点离线（已停止拉取）'
+                : paused
+                  ? `已暂停 (+${buffered.length})`
+                  : streamStatus === 'live'
+                    ? '实时流'
+                    : streamStatus === 'connecting'
+                      ? '连接中…'
+                      : streamStatus === 'ended'
+                        ? shouldFollow
+                          ? '日志流已结束'
+                          : '历史日志（已停止）'
+                        : '流已断开'
             }}
           </span>
         </span>
@@ -257,7 +290,8 @@ onBeforeUnmount(() => {
         <select
           v-model.number="tail"
           aria-label="初始行数"
-          class="mono h-7 rounded-md border border-[var(--border)] bg-[var(--code)] px-2 text-[11.5px] text-[var(--fg-2)]"
+          :disabled="!nodeOnline"
+          class="mono h-7 rounded-md border border-[var(--border)] bg-[var(--code)] px-2 text-[11.5px] text-[var(--fg-2)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <option :value="100">tail 100</option>
           <option :value="200">tail 200</option>
@@ -267,7 +301,7 @@ onBeforeUnmount(() => {
 
       <div class="flex items-center gap-1.5">
         <button
-          v-if="shouldFollow && streamStatus !== 'ended'"
+          v-if="shouldFollow && streamStatus !== 'ended' && streamStatus !== 'offline'"
           type="button"
           class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-[11.5px] text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
           @click="togglePause"
@@ -279,8 +313,9 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-[11.5px] text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)]"
-          @click="connect"
+          class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-[11.5px] text-[var(--fg-2)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="!nodeOnline"
+          @click="connect(true)"
         >
           <RotateCw :size="12" />
           <span>刷新</span>
@@ -359,11 +394,13 @@ onBeforeUnmount(() => {
       >
         <div v-if="filteredEntries.length === 0" class="flex h-full items-center justify-center text-xs text-[var(--muted)]">
           {{
-            streamStatus === 'connecting'
-              ? '正在连接容器日志流…'
-              : streamStatus === 'ended'
-                ? '暂无历史日志（容器无输出或过滤条件无匹配）'
-                : '暂无日志输出（等待新日志或调整过滤条件）'
+            streamStatus === 'offline'
+              ? '节点当前离线，无法拉取容器实时日志；节点恢复在线后将自动重连。'
+              : streamStatus === 'connecting'
+                ? '正在连接容器日志流…'
+                : streamStatus === 'ended'
+                  ? '暂无历史日志（容器无输出或过滤条件无匹配）'
+                  : '暂无日志输出（等待新日志或调整过滤条件）'
           }}
         </div>
 

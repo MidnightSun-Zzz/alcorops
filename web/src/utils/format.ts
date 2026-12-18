@@ -37,6 +37,24 @@ export function formatDateTime(d: string | undefined | null): string {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
 }
 
+export function formatRelativeDuration(d: string | undefined | null, nowMs = Date.now()): string {
+  if (!d) return ''
+  const ts = Date.parse(d)
+  if (Number.isNaN(ts)) return ''
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000))
+  if (diffSec < 60) return '不足 1 分钟'
+  const totalMin = Math.floor(diffSec / 60)
+  if (totalMin < 60) return `${totalMin} 分钟`
+  const totalHours = Math.floor(totalMin / 60)
+  const remMin = totalMin % 60
+  if (totalHours < 24) {
+    return remMin > 0 && totalHours < 12 ? `${totalHours} 小时 ${remMin} 分钟` : `${totalHours} 小时`
+  }
+  const days = Math.floor(totalHours / 24)
+  const remHours = totalHours % 24
+  return remHours > 0 && days < 7 ? `${days} 天 ${remHours} 小时` : `${days} 天`
+}
+
 export function accelDisplay(accel: string | undefined): string {
   switch ((accel || '').toLowerCase()) {
     case 'dcu':

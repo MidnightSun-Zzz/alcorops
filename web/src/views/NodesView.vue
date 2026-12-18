@@ -14,6 +14,7 @@ import {
   Terminal,
   Trash2,
   UploadCloud,
+  WifiOff,
   X,
   XCircle,
 } from 'lucide-vue-next'
@@ -21,7 +22,13 @@ import * as api from '@/api/client'
 import type { AgentSSHOperation, BootstrapStep, NodeOverview, Task } from '@/api/types'
 import { useClusterStore } from '@/stores/cluster'
 import { useToastStore } from '@/stores/toast'
-import { accelFullLabel, copyText, mibToGiB } from '@/utils/format'
+import { accelFullLabel, copyText, formatDateTime, mibToGiB } from '@/utils/format'
+import {
+  getNodeStatusMeta,
+  nodeCounts,
+  nodeOfflineDuration,
+  sortNodesByAttention,
+} from '@/utils/nodeStatus'
 import AppShell from '@/components/AppShell.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
@@ -535,25 +542,8 @@ async function copyManualGuide(no: NodeOverview) {
   toast.push(ok ? 'success' : 'error', ok ? '已复制手工离线装机命令' : '复制失败')
 }
 
-function nodeStatusLabel(no: NodeOverview): string {
-  if (no.node.status === 'maintenance') return 'maintenance'
-  if (no.node.status === 'online' || no.online) return 'online'
-  return 'offline'
-}
-
-function nodeStatusDotClass(no: NodeOverview): string {
-  const status = nodeStatusLabel(no)
-  if (status === 'maintenance') return 'bg-amber-400'
-  if (status === 'online') return 'bg-emerald-400'
-  return 'bg-red-400'
-}
-
-function nodeStatusBadgeClass(no: NodeOverview): string {
-  const status = nodeStatusLabel(no)
-  if (status === 'maintenance') return 'border-amber-500/35 bg-amber-500/12 text-amber-300'
-  if (status === 'online') return 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
-  return 'border-red-500/35 bg-red-500/12 text-red-400'
-}
+const sortedNodes = computed<NodeOverview[]>(() => sortNodesByAttention(nodesList.value))
+const summary = computed(() => nodeCounts(nodesList.value))
 
 watch(() => cluster.overview?.nodes, (nodes) => {
   if (nodes) nodesList.value = nodes
@@ -594,8 +584,34 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div class="flex items-center justify-between">
-      <span class="mono text-xs text-[var(--muted)]">共 {{ nodesList.length }} 台注册算力节点</span>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span class="mono text-xs text-[var(--muted)]">共 {{ summary.total }} 台注册算力节点</span>
+      <template v-if="summary.total > 0">
+        <span class="mono inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          {{ summary.online }} 在线
+        </span>
+        <span
+          v-if="summary.offline > 0"
+          class="mono inline-flex items-center gap-1 rounded-full border border-red-500/45 bg-red-500/14 px-2 py-0.5 text-[11px] font-semibold text-red-300"
+        >
+          <WifiOff :size="11" aria-hidden="true" />
+          {{ summary.offline }} 离线
+        </span>
+        <span
+          v-if="summary.maintenance > 0"
+          class="mono inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-amber-400" />
+          {{ summary.maintenance }} 维护中
+        </span>
+        <span
+          v-if="summary.uninstalled > 0"
+          class="mono inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[11px] text-[var(--muted)]"
+        >
+          {{ summary.uninstalled }} 待接入/已卸载
+        </span>
+      </template>
     </div>
 
     <div v-if="loading && nodesList.length === 0" class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--muted)]">
@@ -608,16 +624,30 @@ onBeforeUnmount(() => {
 
     <div v-else class="grid gap-3 md:grid-cols-2">
       <div
-        v-for="no in nodesList"
+        v-for="no in sortedNodes"
         :key="no.node.id"
-        class="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        class="flex min-w-0 flex-col gap-3 rounded-2xl border bg-[var(--surface)] p-4 transition-colors"
+        :class="
+          getNodeStatusMeta(no).isAlert
+            ? 'border-red-500/45 border-l-[3px] border-l-red-500'
+            : getNodeStatusMeta(no).kind === 'maintenance'
+              ? 'border-amber-500/40 border-l-[3px] border-l-amber-500'
+              : 'border-[var(--border)]'
+        "
       >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
+              <WifiOff
+                v-if="getNodeStatusMeta(no).kind === 'offline'"
+                :size="14"
+                class="shrink-0 text-red-400"
+                aria-hidden="true"
+              />
               <span
+                v-else
                 class="h-2 w-2 shrink-0 rounded-full"
-                :class="nodeStatusDotClass(no)"
+                :class="getNodeStatusMeta(no).dotClass"
               />
               <span class="mono truncate text-[15px] font-semibold text-[var(--fg)]">
                 {{ no.node.display_name || no.node.id }}
@@ -629,10 +659,10 @@ onBeforeUnmount(() => {
                 {{ no.node.id }}
               </span>
               <span
-                class="mono rounded border px-1.5 py-0.5 text-[10.5px]"
-                :class="nodeStatusBadgeClass(no)"
+                class="mono inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px]"
+                :class="getNodeStatusMeta(no).badgeClass"
               >
-                {{ nodeStatusLabel(no) }}
+                {{ getNodeStatusMeta(no).label }}
               </span>
             </div>
             <p class="mono mt-1 truncate text-xs text-[var(--muted)]">
@@ -673,9 +703,19 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="mono flex min-w-0 flex-wrap gap-x-4 gap-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-[11.5px] text-[var(--fg-2)]">
-          <div>硬件：{{ accelFullLabel(no.hardware?.accelerator || no.node.accelerator) }} ×{{ no.hardware?.cards.length || 0 }}</div>
-          <div>显存：{{ mibToGiB(no.hardware?.total_vram_used_mib || 0) }} / {{ mibToGiB(no.hardware?.total_vram_total_mib || 0) }} GiB</div>
+        <div
+          class="mono flex min-w-0 flex-wrap gap-x-4 gap-y-2 rounded-xl border p-3 text-[11.5px]"
+          :class="
+            getNodeStatusMeta(no).isAlert
+              ? 'border-dashed border-red-500/30 bg-red-500/[0.04] text-[var(--muted)]'
+              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--fg-2)]'
+          "
+        >
+          <div>硬件：{{ accelFullLabel(no.hardware?.accelerator || no.node.accelerator) }} ×{{ no.hardware?.cards.length || no.node.gpu_count || 0 }}</div>
+          <div>
+            显存：{{ mibToGiB(no.hardware?.total_vram_used_mib || 0) }} / {{ mibToGiB(no.hardware?.total_vram_total_mib || 0) }} GiB
+            <span v-if="!no.online && hasInstalledAgent(no) && no.hardware" class="text-[10px]">(缓存)</span>
+          </div>
           <div>服务数：{{ no.apps?.length ?? 0 }}</div>
           <div class="min-w-0 basis-full truncate text-[10.5px] text-[var(--muted)]" :title="`${no.node.apps_root} | ${no.node.models_root} | ${no.node.bench_root}`">
             目录：{{ no.node.apps_root }} · {{ no.node.models_root }}
@@ -694,7 +734,8 @@ onBeforeUnmount(() => {
               :class="{
                 'cursor-not-allowed opacity-40': agentActionDisabled(action, no),
                 'border-[#7042B3]/55 bg-[#7042B3]/18 text-[var(--accent-ink)] hover:bg-[#7042B3]/30': action === 'upgrade' || action === 'install',
-                'border-[var(--border)] text-[var(--fg-2)] hover:bg-[var(--surface-2)]': action === 'guide' || action === 'reinstall',
+                'border-red-500/45 bg-red-500/12 text-red-300 hover:bg-red-500/22': action === 'reinstall' && getNodeStatusMeta(no).isAlert && !agentActionDisabled(action, no),
+                'border-[var(--border)] text-[var(--fg-2)] hover:bg-[var(--surface-2)]': action === 'guide' || (action === 'reinstall' && (!getNodeStatusMeta(no).isAlert || agentActionDisabled(action, no))),
                 'border-[var(--border)] text-[var(--fg-2)] hover:border-red-500/35 hover:bg-red-500/10 hover:text-red-300': action === 'uninstall',
               }"
               @click="runAgentAction(no, action)"
@@ -717,8 +758,15 @@ onBeforeUnmount(() => {
             <div class="break-all">
               节点代理 {{ agentStatusLabel(no) }}
             </div>
-            <div v-if="!no.online && hasInstalledAgent(no) && no.node.last_seen_at" class="text-[10px] text-[var(--muted)]">
-              上次上报 {{ new Date(no.node.last_seen_at).toLocaleString() }}
+            <div
+              v-if="!no.online && hasInstalledAgent(no) && nodeOfflineDuration(no, cluster.nowMs)"
+              class="text-[10.5px]"
+              :class="getNodeStatusMeta(no).isAlert ? 'font-medium text-red-300' : 'text-amber-300'"
+            >
+              已离线 {{ nodeOfflineDuration(no, cluster.nowMs) }}
+            </div>
+            <div v-if="!no.online && hasInstalledAgent(no)" class="text-[10px] text-[var(--muted)]">
+              {{ no.node.last_seen_at ? `上次上报 ${formatDateTime(no.node.last_seen_at)}` : '尚未收到心跳' }}
             </div>
           </div>
         </div>
